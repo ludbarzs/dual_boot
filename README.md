@@ -56,7 +56,7 @@ Personal setup, scripts, and notes for running **Windows** (for school / SOLIDWO
 - [x] Add `scripts/linux/to-windows.sh`, `scripts/windows/to-linux.ps1`, and `scripts/windows/create-shortcut.ps1`
 - [x] Install `/usr/local/bin/to-windows` + Hyprland keybind (`SUPER + Alt + W`)
 - [ ] Reboot once and verify Linux `systemctl hibernate` + `SUPER + Alt + W` round-trip into Windows
-- [ ] On Windows: follow [docs/WINDOWS_AGENT.md](docs/WINDOWS_AGENT.md) (disable Fast Startup, `powercfg /h on`, run `scripts/windows/create-shortcut.ps1`)
+- [x] On Windows: follow [docs/WINDOWS_AGENT.md](docs/WINDOWS_AGENT.md) (disable Fast Startup, `powercfg /h on`, run `scripts/windows/create-shortcut.ps1`)
 - [ ] Set up Git-tracked dotfiles + Btrfs snapshots for AI ricing
 
 ---
