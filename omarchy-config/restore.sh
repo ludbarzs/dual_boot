@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# Restore Arvils' full Omarchy desktop configuration on a fresh install.
+# Safe to re-run; does not touch SSH keys, OneDrive tokens, or TV pairing tokens.
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+echo "==> 1. Restoring ~/.config files (Hyprland, Omarchy, terminals, Omasnap, Sunshine)..."
+mkdir -p \
+  "$HOME/.config/hypr" \
+  "$HOME/.config/omarchy/plugins" \
+  "$HOME/.config/omarchy/themes" \
+  "$HOME/.config/foot" \
+  "$HOME/.config/alacritty" \
+  "$HOME/.config/ghostty" \
+  "$HOME/.config/omasnap" \
+  "$HOME/.config/sunshine" \
+  "$HOME/.local/bin"
+
+cp -a "$SCRIPT_DIR/config/hypr/." "$HOME/.config/hypr/"
+cp "$SCRIPT_DIR/config/omarchy/shell.json" "$HOME/.config/omarchy/shell.json"
+cp -a "$SCRIPT_DIR/config/omarchy/plugins/." "$HOME/.config/omarchy/plugins/"
+cp -a "$SCRIPT_DIR/config/omarchy/themes/." "$HOME/.config/omarchy/themes/"
+cp "$SCRIPT_DIR/config/foot/foot.ini" "$HOME/.config/foot/foot.ini"
+cp "$SCRIPT_DIR/config/alacritty/alacritty.toml" "$HOME/.config/alacritty/alacritty.toml"
+cp "$SCRIPT_DIR/config/ghostty/config" "$HOME/.config/ghostty/config"
+cp "$SCRIPT_DIR/config/omasnap/omasnap.conf" "$HOME/.config/omasnap/omasnap.conf"
+cp "$SCRIPT_DIR/config/sunshine/apps.json" "$HOME/.config/sunshine/apps.json"
+
+echo "==> 2. Restoring ~/.local/bin scripts..."
+install -m 0755 "$SCRIPT_DIR/local/bin/tv-stream" "$HOME/.local/bin/tv-stream"
+install -m 0755 "$SCRIPT_DIR/local/bin/tv-nuvio" "$HOME/.local/bin/tv-nuvio"
+
+echo "==> 3. Installing packages (Antigravity, Sunshine, ONLYOFFICE, OneDrive)..."
+omarchy-pkg-add-curated antigravity || omarchy pkg add antigravity
+omarchy pkg add sunshine
+omarchy pkg aur add onlyoffice-bin onedrive-abraunegg
+
+echo "==> 4. Installing & patching omarchy-frame Samsung TV remote plugin..."
+if [[ ! -d "$HOME/.config/omarchy/plugins/io.github.surreptitiousfabric.omarchy-frame" ]]; then
+  omarchy plugin add https://github.com/SurreptitiousFabric/omarchy-frame.git --enable --yes
+fi
+cp "$SCRIPT_DIR/patches/omarchy-frame-RemotePage.qml" \
+  "$HOME/.config/omarchy/plugins/io.github.surreptitiousfabric.omarchy-frame/components/RemotePage.qml"
+
+echo "==> 5. Installing Sunshine Admin web app (keeping Sunshine off on boot for battery)..."
+systemctl --user daemon-reload
+systemctl --user disable app-dev.lizardbyte.app.Sunshine.service 2>/dev/null || true
+omarchy-webapp-install "Sunshine Admin" "https://localhost:47990" \
+  "/usr/share/sunshine/web/images/logo-sunshine-45.png" \
+  "omarchy-launch-webapp https://localhost:47990 --ignore-certificate-errors" || true
+
+echo "==> 6. Applying Omarchy defaults (browser, monitor scale, theme)..."
+omarchy default browser firefox
+omarchy hyprland monitor scaling --monitor eDP-1 1 || true
+omarchy theme set "3 Forest Mist" || true
+printf '0\n' >"${XDG_RUNTIME_DIR:-/tmp}/tv-cast.state"
+
+echo "==> 7. Installing system-level rules (requires sudo: to-windows, lid-hibernate, Sunshine UFW)..."
+sudo install -o root -g root -m 0755 "$REPO_ROOT/scripts/linux/to-windows.sh" /usr/local/bin/to-windows
+printf '%s ALL=(root) NOPASSWD: /usr/local/bin/to-windows\n' "$USER" \
+  | sudo tee /etc/sudoers.d/dual-boot-to-windows >/dev/null
+sudo chmod 0440 /etc/sudoers.d/dual-boot-to-windows
+sudo visudo -cf /etc/sudoers.d/dual-boot-to-windows
+
+sudo install -o root -g root -m 0644 "$SCRIPT_DIR/system/40-lid-hibernate.conf" \
+  /etc/systemd/logind.conf.d/40-lid-hibernate.conf
+
+if command -v ufw >/dev/null 2>&1; then
+  for p in 47984 47989 48010; do
+    sudo ufw allow in proto tcp from 192.168.0.0/16 to any port "$p" comment omarchy-sunshine >/dev/null
+  done
+  for p in 5353 47998 47999 48000 48002 48010; do
+    sudo ufw allow in proto udp from 192.168.0.0/16 to any port "$p" comment omarchy-sunshine >/dev/null
+  done
+  sudo ufw reload
+fi
+
+echo "==> 8. Extracting standalone sdb binary for TV app launching (optional, uses Docker)..."
+if [[ ! -x "$HOME/.local/bin/sdb" ]] && command -v docker >/dev/null 2>&1; then
+  sudo systemctl start docker
+  sdb_path="$(sudo docker run --rm ghcr.io/oneliberty/moonlight-chrome-tizen:samsung_wasm which sdb)"
+  cid="$(sudo docker create ghcr.io/oneliberty/moonlight-chrome-tizen:samsung_wasm)"
+  sudo docker cp "$cid:$sdb_path" "$HOME/.local/bin/sdb"
+  sudo docker rm "$cid" >/dev/null
+  sudo chown "$USER:$USER" "$HOME/.local/bin/sdb"
+  chmod 0755 "$HOME/.local/bin/sdb"
+  sudo systemctl stop docker docker.socket 2>/dev/null || true
+fi
+
+echo "==> 9. Reloading Hyprland and Omarchy shell..."
+hyprctl reload || true
+omarchy restart shell || true
+
+cat <<'EOF'
+
+======================================================================
+Restore complete! Run these interactive one-time steps when ready:
+
+  1. Hibernation (encrypted Btrfs swapfile + kernel resume):
+       omarchy hibernation setup
+
+  2. Passwordless boot via TPM2:
+       omarchy setup security passwordless login always
+
+  3. OneDrive sign-in & background sync:
+       onedrive && systemctl --user enable --now onedrive
+
+  4. Pair Samsung TV:
+       - Click the TV icon in the top bar -> Setup -> connect your TV
+       - Open Sunshine Admin (https://localhost:47990) to set credentials & pair Moonlight
+======================================================================
+EOF

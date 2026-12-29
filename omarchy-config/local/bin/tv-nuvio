@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SDB="$HOME/.local/bin/sdb"
+TV_CONFIG="$HOME/.local/state/omarchy-frame/config.json"
+
+tv_ip="192.168.8.109"
+if [[ -f "$TV_CONFIG" ]]; then
+  cfg_ip="$(jq -r '.ip // empty' "$TV_CONFIG" 2>/dev/null || true)"
+  [[ -n "$cfg_ip" ]] && tv_ip="$cfg_ip"
+fi
+
+"$SDB" connect "$tv_ip" >/dev/null 2>&1 || true
+"$SDB" shell 0 execute NuvioTV001.NuvioTV >/dev/null 2>&1 \
+  || "$SDB" shell 0 was_execute NuvioTV001.NuvioTV >/dev/null 2>&1

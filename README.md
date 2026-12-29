@@ -57,7 +57,7 @@ Personal setup, scripts, and notes for running **Windows** (for school / SOLIDWO
 - [x] Install `/usr/local/bin/to-windows` + Hyprland keybind (`SUPER + Alt + W`)
 - [ ] Reboot once and verify Linux `systemctl hibernate` + `SUPER + Alt + W` round-trip into Windows
 - [x] On Windows: follow [docs/WINDOWS_AGENT.md](docs/WINDOWS_AGENT.md) (disable Fast Startup, `powercfg /h on`, run `scripts/windows/create-shortcut.ps1`)
-- [ ] Set up Git-tracked dotfiles + Btrfs snapshots for AI ricing
+- [x] Save full Omarchy desktop config, custom themes, shell plugins, and `restore.sh` in [omarchy-config/](omarchy-config/README.md)
 
 ---
 

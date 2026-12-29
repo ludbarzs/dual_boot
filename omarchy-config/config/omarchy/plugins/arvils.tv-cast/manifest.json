@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "arvils.tv-cast",
+  "name": "TV Cast Indicator",
+  "version": "1.0.0",
+  "author": "arvils",
+  "description": "Shows a red indicator in the bar while casting to Samsung TV; click to stop.",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "TV Cast",
+    "description": "Red indicator shown while casting to Samsung TV; click to stop",
+    "category": "Media",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

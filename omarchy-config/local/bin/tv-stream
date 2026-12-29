@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# One-button toggle:
+#   - Off -> On:  Starts Sunshine, shows red bar indicator, launches Moonlight on Samsung TV,
+#                 and sends KEY_ENTER twice via Samsung remote WS to auto-select Desktop.
+#   - On  -> Off: Stops Sunshine (and sdb daemon) and hides the red bar indicator (0% battery drain).
+
+set -euo pipefail
+
+SERVICE="app-dev.lizardbyte.app.Sunshine.service"
+SDB="$HOME/.local/bin/sdb"
+MOONLIGHT_APP_ID="MoonLightS.MoonlightWasm"
+TV_CONFIG="$HOME/.local/state/omarchy-frame/config.json"
+STATE_FILE="${XDG_RUNTIME_DIR:-/tmp}/tv-cast.state"
+
+tv_ip="192.168.8.109"
+tv_token=""
+if [[ -f "$TV_CONFIG" ]]; then
+  cfg_ip="$(jq -r '.ip // empty' "$TV_CONFIG" 2>/dev/null || true)"
+  cfg_token="$(jq -r '.token // empty' "$TV_CONFIG" 2>/dev/null || true)"
+  [[ -n "$cfg_ip" ]] && tv_ip="$cfg_ip"
+  [[ -n "$cfg_token" ]] && tv_token="$cfg_token"
+fi
+
+notify() {
+  omarchy-notification-send -t 3500 "$1" "${2:-}" >/dev/null 2>&1 || true
+}
+
+auto_select_desktop() {
+  python3 - "$tv_ip" "$tv_token" >/dev/null 2>&1 <<'EOF' &
+import base64, json, os, socket, ssl, struct, sys, time
+
+ip = sys.argv[1]
+token = sys.argv[2]
+
+def send_ws(sock, text):
+    payload = text.encode("utf-8")
+    mask = os.urandom(4)
+    h = bytearray([0x81])
+    n = len(payload)
+    if n < 126:
+        h.append(0x80 | n)
+    else:
+        h.append(0x80 | 126)
+        h.extend(struct.pack("!H", n))
+    h.extend(mask)
+    sock.sendall(bytes(h) + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
+
+def send_key(sock, key):
+    send_ws(sock, json.dumps({
+        "method": "ms.remote.control",
+        "params": {
+            "Cmd": "Click",
+            "DataOfCmd": key,
+            "Option": "false",
+            "TypeOfRemote": "SendRemoteKey",
+        },
+    }))
+
+try:
+    # Wait for Moonlight UI to load and focus the host PC card
+    time.sleep(2.8)
+    name_b64 = base64.b64encode(b"OmarchyCast").decode("ascii")
+    path = f"/api/v2/channels/samsung.remote.control?name={name_b64}"
+    if token:
+        path += f"&token={token}"
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    sock = ctx.wrap_socket(socket.create_connection((ip, 8002), timeout=4), server_hostname=ip)
+    key = base64.b64encode(os.urandom(16)).decode("ascii")
+    sock.sendall((
+        f"GET {path} HTTP/1.1\r\n"
+        f"Host: {ip}:8002\r\n"
+        f"Upgrade: websocket\r\n"
+        f"Connection: Upgrade\r\n"
+        f"Sec-WebSocket-Key: {key}\r\n"
+        f"Sec-WebSocket-Version: 13\r\n\r\n"
+    ).encode("ascii"))
+    resp = b""
+    while b"\r\n\r\n" not in resp:
+        chunk = sock.recv(1024)
+        if not chunk:
+            break
+        resp += chunk
+    sock.settimeout(1.5)
+    try:
+        sock.recv(4096)
+    except Exception:
+        pass
+
+    # 1st Enter: open the laptop host card
+    send_key(sock, "KEY_ENTER")
+    # Wait for Desktop app card to appear
+    time.sleep(1.5)
+    # 2nd Enter: launch Desktop fullscreen
+    send_key(sock, "KEY_ENTER")
+    time.sleep(0.3)
+    sock.close()
+except Exception:
+    pass
+EOF
+}
+
+if systemctl --user is-active --quiet "$SERVICE"; then
+  systemctl --user stop "$SERVICE"
+  printf '0\n' >"$STATE_FILE"
+  "$SDB" kill-server >/dev/null 2>&1 || true
+  notify "TV Cast stopped" "Sunshine stopped — no background battery drain."
+else
+  systemctl --user start "$SERVICE"
+  printf '1\n' >"$STATE_FILE"
+  if [[ -x "$SDB" ]]; then
+    "$SDB" connect "$tv_ip" >/dev/null 2>&1 || true
+    "$SDB" shell 0 execute "$MOONLIGHT_APP_ID" >/dev/null 2>&1 \
+      || "$SDB" shell 0 was_execute "$MOONLIGHT_APP_ID" >/dev/null 2>&1 \
+      || true
+  fi
+  auto_select_desktop
+  notify "TV Cast started" "Launching Desktop on Samsung TV (click red bar icon or press SUPER + Alt + C to stop)."
+fi
