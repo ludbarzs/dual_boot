@@ -29,14 +29,18 @@ cp "$SCRIPT_DIR/config/ghostty/config" "$HOME/.config/ghostty/config"
 cp "$SCRIPT_DIR/config/omasnap/omasnap.conf" "$HOME/.config/omasnap/omasnap.conf"
 cp "$SCRIPT_DIR/config/sunshine/apps.json" "$HOME/.config/sunshine/apps.json"
 
-echo "==> 2. Restoring ~/.local/bin scripts..."
+echo "==> 2. Restoring ~/.local/bin scripts & ~/Documents/brainrot-tiktok-ext..."
 install -m 0755 "$SCRIPT_DIR/local/bin/tv-stream" "$HOME/.local/bin/tv-stream"
 install -m 0755 "$SCRIPT_DIR/local/bin/tv-nuvio" "$HOME/.local/bin/tv-nuvio"
+install -m 0755 "$SCRIPT_DIR/local/bin/brainrot-mode" "$HOME/.local/bin/brainrot-mode"
+mkdir -p "$HOME/Documents"
+rm -rf "$HOME/Documents/brainrot-tiktok-ext"
+cp -a "$SCRIPT_DIR/documents/brainrot-tiktok-ext" "$HOME/Documents/brainrot-tiktok-ext"
 
-echo "==> 3. Installing packages (Antigravity, Sunshine, ONLYOFFICE, OneDrive)..."
+echo "==> 3. Installing packages (Antigravity, Sunshine, ONLYOFFICE, OneDrive, Nuvio)..."
 omarchy-pkg-add-curated antigravity || omarchy pkg add antigravity
 omarchy pkg add sunshine
-omarchy pkg aur add onlyoffice-bin onedrive-abraunegg
+omarchy pkg aur add onlyoffice-bin onedrive-abraunegg nuvio-desktop-bin
 
 echo "==> 4. Installing & patching omarchy-frame Samsung TV remote plugin..."
 if [[ ! -d "$HOME/.config/omarchy/plugins/io.github.surreptitiousfabric.omarchy-frame" ]]; then
@@ -52,10 +56,12 @@ omarchy-webapp-install "Sunshine Admin" "https://localhost:47990" \
   "/usr/share/sunshine/web/images/logo-sunshine-45.png" \
   "omarchy-launch-webapp https://localhost:47990 --ignore-certificate-errors" || true
 
-echo "==> 6. Applying Omarchy defaults (browser, monitor scale, theme)..."
+echo "==> 6. Applying Omarchy defaults (browser, monitor scale, theme, power profiles)..."
 omarchy default browser firefox
 omarchy hyprland monitor scaling --monitor eDP-1 1 || true
 omarchy theme set "3 Forest Mist" || true
+omarchy powerprofiles set battery power-saver || true
+omarchy powerprofiles set ac balanced || true
 printf '0\n' >"${XDG_RUNTIME_DIR:-/tmp}/tv-cast.state"
 
 echo "==> 7. Installing system-level rules (requires sudo: to-windows, lid-hibernate, Sunshine UFW)..."
@@ -111,5 +117,10 @@ Restore complete! Run these interactive one-time steps when ready:
   4. Pair Samsung TV:
        - Click the TV icon in the top bar -> Setup -> connect your TV
        - Open Sunshine Admin (https://localhost:47990) to set credentials & pair Moonlight
+
+  5. Brainrot TikTok extension (one-time):
+       - Launch Chrome with --user-data-dir="$HOME/.local/share/brainrot-tiktok"
+       - Open chrome://extensions, enable Developer mode, and Load unpacked:
+         ~/Documents/brainrot-tiktok-ext
 ======================================================================
 EOF

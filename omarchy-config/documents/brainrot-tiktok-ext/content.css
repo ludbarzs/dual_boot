@@ -1,0 +1,20 @@
+/* Hide TikTok's left vertical navigation ribbon */
+div[class*="DivSideNavContainer"],
+div[class*="SideNavContainer"],
+div[class*="DivSideNavPlaceholder"],
+div[class*="SideNavPlaceholder"],
+aside:has([data-e2e="nav-foryou"]),
+nav:has([data-e2e="nav-foryou"]) {
+  display: none !important;
+  width: 0 !important;
+  min-width: 0 !important;
+  flex: 0 0 0 !important;
+}
+
+/* Let the main feed fill the freed space cleanly */
+#main-content-homepage_hot,
+div[class*="DivBodyContainer"] {
+  margin-left: 0 !important;
+  padding-left: 0 !important;
+  max-width: 100% !important;
+}

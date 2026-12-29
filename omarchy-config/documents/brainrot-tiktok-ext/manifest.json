@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Brainrot TikTok Mode",
+  "version": "1.0",
+  "description": "Auto-scrolls TikTok videos and hides the left navigation ribbon.",
+  "content_scripts": [
+    {
+      "matches": ["https://www.tiktok.com/*", "https://tiktok.com/*"],
+      "css": ["content.css"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

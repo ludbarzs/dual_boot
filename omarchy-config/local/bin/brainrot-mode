@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+PROFILE_DIR="$HOME/.local/share/brainrot-tiktok"
+STATE_FILE="$HOME/.local/state/brainrot-mode.monitor"
+
+set_reserved() {
+  local mon="$1"
+  local left="$2"
+  hyprctl eval "hl.monitor({ output = \"${mon}\", reserved = { top = 0, bottom = 0, left = ${left}, right = 0 } })" >/dev/null 2>&1 || true
+}
+
+has_tiktok_window() {
+  hyprctl clients -j | python3 -c '
+import json, sys
+found = any("chrome-www.tiktok.com__" in ((c.get("class") or "") + " " + (c.get("initialClass") or "")) for c in json.load(sys.stdin))
+sys.exit(0 if found else 1)
+'
+}
+
+# If open (or reserved space is still active), close it and restore layout
+if has_tiktok_window || [[ -f "$STATE_FILE" ]]; then
+  hyprctl eval '
+for _, w in ipairs(hl.get_windows()) do
+  if w.class and w.class:match("^chrome%-www%.tiktok%.com__") then
+    hl.dispatch(hl.dsp.window.close({ window = w }))
+  end
+end
+' >/dev/null 2>&1 || true
+  if [[ -f "$STATE_FILE" ]]; then
+    MON="$(cat "$STATE_FILE")"
+    set_reserved "$MON" 0
+    rm -f "$STATE_FILE"
+  fi
+  pkill -f "user-data-dir=${PROFILE_DIR}" 2>/dev/null || true
+  exit 0
+fi
+
+# Determine focused monitor geometry and 20% logical width
+read -r MON MON_X MON_Y LEFT_PX TOP_PX WIN_H < <(
+  hyprctl monitors -j | python3 -c '
+import json, sys
+mons = json.load(sys.stdin)
+m = next((x for x in mons if x.get("focused")), mons[0])
+scale = m.get("scale", 1)
+logical_w = m["width"] / scale
+logical_h = m["height"] / scale
+res = m.get("reserved") or [0, 0, 0, 0]
+top_px = int(res[1])
+left_px = int(round(logical_w * 0.25))
+win_h = int(round(logical_h)) - top_px
+print(m["name"], int(m.get("x", 0)), int(m.get("y", 0)), left_px, top_px, win_h)
+'
+)
+
+mkdir -p "$PROFILE_DIR" "$(dirname "$STATE_FILE")"
+printf '%s\n' "$MON" > "$STATE_FILE"
+
+# Reserve left 20% so all tiled windows across workspaces shrink to fit
+set_reserved "$MON" "$LEFT_PX"
+
+# Launch Chrome in a detached subshell; place it into the left reserved strip,
+# and restore reserved space if closed manually.
+setsid bash -c '
+  PROFILE_DIR="$1"
+  STATE_FILE="$2"
+  MON_X="$3"
+  TARGET_Y="$4"
+  LEFT_PX="$5"
+  WIN_H="$6"
+
+  google-chrome-stable \
+    --app=https://www.tiktok.com/foryou \
+    --user-data-dir="$PROFILE_DIR" \
+    --no-first-run \
+    --no-default-browser-check \
+    --autoplay-policy=no-user-gesture-required \
+    >/dev/null 2>&1 &
+  CHROME_PID=$!
+
+  # Wait for the TikTok window to map, then move/size it into the left reserved strip
+  for _ in $(seq 1 60); do
+    if hyprctl clients -j | grep -q "chrome-www.tiktok.com__"; then
+      hyprctl eval "
+for _, w in ipairs(hl.get_windows()) do
+  if w.class and w.class:match(\"^chrome%-www%.tiktok%.com__\") then
+    hl.dispatch(hl.dsp.window.resize({ x = ${LEFT_PX}, y = ${WIN_H}, relative = false, window = w }))
+    hl.dispatch(hl.dsp.window.move({ x = ${MON_X}, y = ${TARGET_Y}, window = w }))
+  end
+end
+" >/dev/null 2>&1 || true
+      break
+    fi
+    sleep 0.1
+  done
+
+  wait "$CHROME_PID" 2>/dev/null || true
+
+  if [[ -f "$STATE_FILE" ]]; then
+    mon="$(cat "$STATE_FILE")"
+    hyprctl eval "hl.monitor({ output = \"${mon}\", reserved = { top = 0, bottom = 0, left = 0, right = 0 } })" >/dev/null 2>&1 || true
+    rm -f "$STATE_FILE"
+  fi
+' _ "$PROFILE_DIR" "$STATE_FILE" "$MON_X" "$((MON_Y + TOP_PX))" "$LEFT_PX" "$WIN_H" </dev/null >/dev/null 2>&1 &
