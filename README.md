@@ -63,8 +63,11 @@ Personal setup, scripts, and notes for running **Windows** (for school / SOLIDWO
 ```text
 dual_boot/
 ├── README.md                 # Persistent project state, hardware specs, and checklist
-├── scripts/
-│   ├── windows/              # Windows → Linux hibernate + UEFI bootnext scripts
-│   └── linux/                # Linux → Windows hibernate-reboot + efibootmgr scripts
-└── docs/                     # BIOS/partition notes, hibernation config, ricing notes
+├── docs/
+│   └── INSTALL.md            # Step-by-step Windows + Omarchy 4.6.3 dual-drive install guide
+└── scripts/
+    ├── windows/              # Windows → Linux hibernate + UEFI bootnext scripts
+    └── linux/                # Linux → Windows hibernate-reboot + efibootmgr scripts
 ```
+
+See [docs/INSTALL.md](docs/INSTALL.md) for the exact step-by-step install procedure.
