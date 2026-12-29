@@ -36,6 +36,9 @@ if (-not $linuxGuid) {
 }
 
 Write-Host "Setting next UEFI boot entry to Omarchy ($linuxGuid)..."
+# Move Omarchy to the front of BootOrder (displayorder) AND set bootsequence,
+# because Lenovo UEFI firmware can ignore one-shot BootNext/bootsequence.
+bcdedit /set "{fwbootmgr}" displayorder $linuxGuid /addfirst | Out-Null
 bcdedit /set "{fwbootmgr}" bootsequence $linuxGuid | Out-Null
 if ($LASTEXITCODE -ne 0) {
     Write-Error "bcdedit failed to set bootsequence to $linuxGuid."
