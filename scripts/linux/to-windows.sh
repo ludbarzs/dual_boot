@@ -19,9 +19,10 @@ if findmnt -rn -t ntfs,ntfs3,fuseblk >/dev/null 2>&1; then
 fi
 
 # Find the UEFI boot entry for Windows Boot Manager dynamically.
+# Capture efibootmgr output first so early awk exit never triggers SIGPIPE under pipefail.
+efi_out="$(efibootmgr)"
 win_boot_id="$(
-  efibootmgr \
-    | awk -F'[* ]+' '/Windows Boot Manager/ { sub(/^Boot/, "", $1); print $1; exit }'
+  awk -F'[* ]+' '/Windows Boot Manager/ { sub(/^Boot/, "", $1); print $1; exit }' <<<"$efi_out"
 )"
 
 if [[ -z "$win_boot_id" ]]; then
