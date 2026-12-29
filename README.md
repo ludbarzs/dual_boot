@@ -35,13 +35,14 @@ Personal setup, scripts, and notes for running **Windows** (for school / SOLIDWO
 
 ---
 
-## Switching Architecture (Target)
+## Switching Architecture
 
-- **Linux → Windows (1 keybind, hands-free):**
-  - Configure `/etc/systemd/sleep.conf` with `HibernateMode=reboot`.
-  - Script sets `sudo efibootmgr --bootnext <WIN_BOOT_ID>` and runs `systemctl hibernate` → freezes Linux to swap, reboots straight into hibernated Windows.
+- **Linux → Windows (`SUPER + Alt + W`, hands-free):**
+  - `scripts/linux/to-windows.sh` (installed to `/usr/local/bin/to-windows` with a narrow `sudoers` rule) verifies no NTFS partition is mounted, sets `efibootmgr --bootnext <WIN_BOOT_ID>`, writes a temporary `/run/systemd/sleep.conf.d/99-hibernate-reboot.conf` (`HibernateMode=reboot`), and runs `systemctl hibernate`.
+  - Linux freezes to `/swap/swapfile` and reboots straight into Windows. On later Linux resume, the script's `EXIT` trap removes the temporary drop-in so normal lid-close / manual hibernation still powers off.
 - **Windows → Linux (1 shortcut + power button):**
-  - Script sets Linux as the next UEFI boot entry (`bcdedit /set {fwbootmgr} bootsequence {LINUX_GUID}`) and runs `shutdown /h` → freezes Windows to `hiberfil.sys`, next power-on wakes Linux.
+  - `scripts/windows/to-linux.ps1` finds `Omarchy Boot` in UEFI firmware entries, runs `bcdedit /set {fwbootmgr} bootsequence <LINUX_GUID>`, and hibernates Windows (`shutdown /h`).
+  - Run `scripts/windows/create-shortcut.ps1` once on Windows to create an elevated Desktop shortcut ("Switch to Omarchy").
 
 ---
 
@@ -49,11 +50,13 @@ Personal setup, scripts, and notes for running **Windows** (for school / SOLIDWO
 
 - [x] Create `ludbarzs/dual_boot` repo and configure SSH (`github-ludbarzs`)
 - [x] Audit hardware, disks, RAM, and sleep states
-- [ ] Decide target drive/partition for Omarchy (dedicated Disk 1 `G:` after backup vs. shrinking `C:` / `G:`)
-- [ ] Disable Windows Fast Startup & disable Secure Boot in BIOS
-- [ ] Put Omarchy ISO onto Ventoy USB (`D:`) and install Omarchy with ≥ 16–20 GB swap for hibernation
-- [ ] Verify Linux `systemctl hibernate` + `HibernateMode=reboot` works cleanly
-- [ ] Add `scripts/linux/to-windows.sh` and `scripts/windows/to-linux.ps1`
+- [x] Dedicated Disk 1 (`SAMSUNG 238 GB NVMe`) to Omarchy; Windows on Disk 0 (`KINGSTON 447 GB SATA`)
+- [x] Disable Secure Boot in BIOS
+- [x] Install Omarchy on Disk 1 and configure LUKS-encrypted swapfile hibernation (`omarchy hibernation setup`)
+- [x] Add `scripts/linux/to-windows.sh`, `scripts/windows/to-linux.ps1`, and `scripts/windows/create-shortcut.ps1`
+- [x] Install `/usr/local/bin/to-windows` + Hyprland keybind (`SUPER + Alt + W`)
+- [ ] Reboot once and verify Linux `systemctl hibernate` + `SUPER + Alt + W` round-trip into Windows
+- [ ] On Windows: verify Fast Startup is disabled (`powercfg /h on`) and run `scripts/windows/create-shortcut.ps1`
 - [ ] Set up Git-tracked dotfiles + Btrfs snapshots for AI ricing
 
 ---
