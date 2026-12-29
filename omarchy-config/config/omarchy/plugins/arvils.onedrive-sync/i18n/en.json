@@ -1,0 +1,7 @@
+{
+  "title": "OneDrive Sync",
+  "syncing": "OneDrive is syncing…",
+  "failed": "OneDrive sync service failed",
+  "idle": "OneDrive is up to date",
+  "openFolder": "Open ~/OneDrive"
+}

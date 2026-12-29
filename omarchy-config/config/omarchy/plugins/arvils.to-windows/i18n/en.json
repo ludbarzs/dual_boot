@@ -1,0 +1,7 @@
+{
+  "tooltip": "Switch to Windows (hibernate & reboot)",
+  "title": "Switch to Windows?",
+  "body": "Hibernates Omarchy to disk and boots directly into Windows.",
+  "confirm": "Hibernate & Switch",
+  "cancel": "Cancel"
+}

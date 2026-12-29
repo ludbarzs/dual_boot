@@ -59,12 +59,31 @@
           "id": "omarchy.weather"
         },
         {
+          "id": "community.pomodoro"
+        },
+        {
+          "id": "omarchy.media"
+        },
+        {
           "id": "omarchy.system-update"
         }
       ],
       "right": [
         {
           "id": "omarchy.tray"
+        },
+        {
+          "id": "arvils.to-windows"
+        },
+        {
+          "id": "arvils.onedrive-sync"
+        },
+        {
+          "id": "crmne.omastats",
+          "modules": "cpu,memory",
+          "style": "ring",
+          "cpuStyle": "ring",
+          "memoryStyle": "ring"
         },
         {
           "id": "arvils.tv-cast"

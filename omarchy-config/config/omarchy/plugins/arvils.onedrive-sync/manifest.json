@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "arvils.onedrive-sync",
+  "name": "OneDrive Sync",
+  "version": "1.0.0",
+  "author": "arvils",
+  "description": "Shows a cloud indicator in the bar while OneDrive is actively syncing or has an error.",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "OneDrive Sync",
+    "description": "Hidden when idle; shows while OneDrive is syncing or failed",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

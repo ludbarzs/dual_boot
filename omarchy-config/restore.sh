@@ -42,12 +42,19 @@ omarchy-pkg-add-curated antigravity || omarchy pkg add antigravity
 omarchy pkg add sunshine
 omarchy pkg aur add onlyoffice-bin onedrive-abraunegg nuvio-desktop-bin
 
-echo "==> 4. Installing & patching omarchy-frame Samsung TV remote plugin..."
+echo "==> 4. Installing & patching community/built-in Omarchy plugins..."
+omarchy plugin enable omarchy.media || true
 if [[ ! -d "$HOME/.config/omarchy/plugins/io.github.surreptitiousfabric.omarchy-frame" ]]; then
   omarchy plugin add https://github.com/SurreptitiousFabric/omarchy-frame.git --enable --yes
 fi
 cp "$SCRIPT_DIR/patches/omarchy-frame-RemotePage.qml" \
   "$HOME/.config/omarchy/plugins/io.github.surreptitiousfabric.omarchy-frame/components/RemotePage.qml"
+if [[ ! -d "$HOME/.config/omarchy/plugins/crmne.omastats" ]]; then
+  omarchy plugin add https://github.com/crmne/omastats.git --enable --yes
+fi
+if [[ ! -d "$HOME/.config/omarchy/plugins/community.pomodoro" ]]; then
+  omarchy plugin add https://github.com/devmobasa/omarchy-pomodoro.git --enable --yes
+fi
 
 echo "==> 5. Installing Sunshine Admin web app (keeping Sunshine off on boot for battery)..."
 systemctl --user daemon-reload

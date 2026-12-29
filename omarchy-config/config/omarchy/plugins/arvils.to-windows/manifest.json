@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "arvils.to-windows",
+  "name": "Switch to Windows",
+  "version": "1.0.0",
+  "author": "arvils",
+  "description": "Hibernate Omarchy and reboot straight into Windows from the top bar.",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Switch to Windows",
+    "description": "Hibernate Omarchy and boot straight into Windows",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
