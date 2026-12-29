@@ -73,6 +73,8 @@ printf '0\n' >"${XDG_RUNTIME_DIR:-/tmp}/tv-cast.state"
 
 echo "==> 7. Installing system-level rules (requires sudo: to-windows, lid-hibernate, Sunshine UFW)..."
 sudo install -o root -g root -m 0755 "$REPO_ROOT/scripts/linux/to-windows.sh" /usr/local/bin/to-windows
+sudo install -d -m 0755 /etc/systemd/system-sleep
+sudo install -o root -g root -m 0755 "$REPO_ROOT/scripts/linux/99-to-windows-cleanup" /etc/systemd/system-sleep/99-to-windows-cleanup
 printf '%s ALL=(root) NOPASSWD: /usr/local/bin/to-windows\n' "$USER" \
   | sudo tee /etc/sudoers.d/dual-boot-to-windows >/dev/null
 sudo chmod 0440 /etc/sudoers.d/dual-boot-to-windows

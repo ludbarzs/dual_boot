@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# systemd-sleep hook: runs on `post hibernate` (after Linux resumes from hibernation)
+# to remove the temporary HibernateMode=reboot drop-in and restore Omarchy first in BootOrder.
+
+case "${1:-}" in
+  post)
+    rm -f /etc/systemd/sleep.conf.d/99-hibernate-reboot.conf
+    if [[ -f /run/to-windows.orig_order ]]; then
+      orig_order="$(cat /run/to-windows.orig_order 2>/dev/null || true)"
+      rm -f /run/to-windows.orig_order
+      if [[ -n "$orig_order" ]]; then
+        efibootmgr --bootorder "$orig_order" >/dev/null 2>&1 || true
+      fi
+    fi
+    ;;
+esac

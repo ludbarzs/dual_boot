@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# Hibernate Omarchy to disk and reboot directly into Windows via UEFI BootNext.
-# Uses a temporary /run/systemd/sleep.conf.d/ drop-in so normal lid-close /
-# manual hibernation still powers off instead of rebooting.
+# Hibernate Omarchy to disk and reboot directly into Windows via UEFI BootOrder + BootNext.
+# Cleanup (removing HibernateMode=reboot and restoring Omarchy first in BootOrder)
+# is handled by /etc/systemd/system-sleep/99-to-windows-cleanup on `post hibernate`,
+# because `systemctl hibernate` returns asynchronously before systemd-sleep starts.
 
 set -euo pipefail
 
-SLEEP_DROPIN_DIR="/run/systemd/sleep.conf.d"
+SLEEP_DROPIN_DIR="/etc/systemd/sleep.conf.d"
 SLEEP_DROPIN="${SLEEP_DROPIN_DIR}/99-hibernate-reboot.conf"
+ORIG_ORDER_FILE="/run/to-windows.orig_order"
 
 if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
   exec sudo /usr/local/bin/to-windows "$@"
@@ -36,20 +38,13 @@ fi
 # Build BootOrder with Windows first (Lenovo UEFI ignores BootNext on some reboots).
 win_first_order="$win_boot_id"
 if [[ -n "$orig_order" ]]; then
+  printf '%s\n' "$orig_order" >"$ORIG_ORDER_FILE"
   IFS=',' read -r -a order_arr <<<"$orig_order"
   for id in "${order_arr[@]}"; do
     [[ "$id" == "$win_boot_id" ]] && continue
     win_first_order+=",${id}"
   done
 fi
-
-cleanup() {
-  rm -f "$SLEEP_DROPIN"
-  if [[ -n "${orig_order:-}" ]]; then
-    efibootmgr --bootorder "$orig_order" >/dev/null 2>&1 || true
-  fi
-}
-trap cleanup EXIT
 
 mkdir -p "$SLEEP_DROPIN_DIR"
 cat >"$SLEEP_DROPIN" <<'EOF'
@@ -61,6 +56,4 @@ efibootmgr --bootorder "$win_first_order" >/dev/null
 efibootmgr --bootnext "$win_boot_id" >/dev/null
 
 # Freeze Linux to swap and reboot straight into Windows.
-# When Linux later resumes from hibernation, this command returns and the EXIT
-# trap removes the temporary drop-in and restores Omarchy first in BootOrder.
 systemctl hibernate
