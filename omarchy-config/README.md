@@ -8,6 +8,8 @@ Everything needed to recreate this exact Omarchy setup on a fresh install.
 ./restore.sh
 ```
 
+Then follow [SETUP_MANUAL.md](SETUP_MANUAL.md) for the one-time interactive steps (hibernation, TPM2 passwordless boot, OneDrive sign-in, Samsung TV / Moonlight pairing, and loading the Brainrot TikTok Chrome extension).
+
 ## What's Included
 
 - **`config/hypr/`** — Hyprland keybindings (`SUPER+D`, `SUPER+Shift+D/U/R/S`, `SUPER+H/J/K/L` Vim focus, `SUPER+/` keybindings menu, `SUPER+Alt+W` Windows switch, `SUPER+Alt+C` TV cast, `SUPER+Alt+B/J/K/M/P` Brainrot mode, `workspace_back_and_forth`), touchpad natural scroll & precision curve, 2px gaps, 1px borders, `0.5` scrolling column width, snappy animations, autostart & workspace/TikTok window rules.
