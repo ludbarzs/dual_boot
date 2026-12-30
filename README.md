@@ -67,10 +67,15 @@ Personal setup, scripts, and notes for running **Windows** (for school / SOLIDWO
 dual_boot/
 ├── README.md                 # Persistent project state, hardware specs, and checklist
 ├── docs/
-│   └── INSTALL.md            # Step-by-step Windows + Omarchy 4.6.3 dual-drive install guide
+│   ├── INSTALL.md            # Step-by-step Windows + Omarchy dual-drive install guide
+│   ├── OMARCHY_AGENT.md      # Full reinstall instructions for an AI agent on Omarchy
+│   └── WINDOWS_AGENT.md      # Setup instructions for an AI agent on Windows
+├── omarchy-config/           # Complete Omarchy configs, themes, plugins, scripts & restore.sh
 └── scripts/
-    ├── windows/              # Windows → Linux hibernate + UEFI bootnext scripts
+    ├── windows/              # Windows → Linux hibernate + UEFI bootsequence scripts
     └── linux/                # Linux → Windows hibernate-reboot + efibootmgr scripts
 ```
 
-See [docs/INSTALL.md](docs/INSTALL.md) for the exact step-by-step install procedure.
+- **Reinstalling Omarchy with an AI agent:** point it at [docs/OMARCHY_AGENT.md](docs/OMARCHY_AGENT.md).
+- **Setting up Windows with an AI agent:** point it at [docs/WINDOWS_AGENT.md](docs/WINDOWS_AGENT.md).
+- **Manual two-drive install steps:** see [docs/INSTALL.md](docs/INSTALL.md).
