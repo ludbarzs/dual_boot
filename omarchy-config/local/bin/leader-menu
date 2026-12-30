@@ -44,13 +44,14 @@ COL3 = [
     ("u", "Push URL", ["/home/arvils/.local/bin/phone-push-url"]),
     ("v", "Send Clipboard", ["/home/arvils/.local/bin/phone-clipboard"]),
     ("x", "Phone Gallery", ["/home/arvils/.local/bin/phone-gallery"]),
-    ("w", "Switch Windows", ["sudo", "/usr/local/bin/to-windows"]),
+    ("w", "Switch Windows", ["/home/arvils/.local/bin/switch-to-windows"]),
     ("/", "Guided Tour", ["/home/arvils/.local/bin/my-tour"]),
 ]
 
 ALL_ACTIONS = {k: cmd for col in (COL1, COL2, COL3) for k, _, cmd in col}
-# Extra convenience alias: V = reverse file drop to phone
+# Extra convenience aliases: V = reverse file drop to phone, F = full-text search inside school files
 ALL_ACTIONS["V"] = ["foot", "--app-id=TUI.float", "-e", "/home/arvils/.local/bin/phone-send"]
+ALL_ACTIONS["F"] = ["foot", "--app-id=TUI.float", "-e", "/home/arvils/.local/bin/school-grep"]
 
 
 def render() -> None:
@@ -71,7 +72,7 @@ def render() -> None:
             else:
                 parts.append(" " * 26)
         print("".join(parts))
-    print(f"\n  {DIM}Extras: V = Send file(s) to phone · Reflex keys: Music (SUPER+SHIFT+P/.) · TikTok (SUPER+ALT+J/K/M/P){RESET}", end="", flush=True)
+    print(f"\n  {DIM}Extras: F = Search inside school files · V = Send file(s) to phone · Reflex: Music (SUPER+SHIFT+P/.) · TikTok (SUPER+ALT+J/K/M/P){RESET}", end="", flush=True)
 
 
 def main() -> int:

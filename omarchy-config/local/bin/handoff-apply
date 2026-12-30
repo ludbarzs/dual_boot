@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# Triggered by handoff-clipboard.path when ~/OneDrive/.handoff-meta.json changes.
+# If the handoff came from Windows and hasn't been applied yet, copy it to the
+# Wayland clipboard and notify the user.
+
+set -euo pipefail
+
+ONEDRIVE_DIR="$HOME/OneDrive"
+HANDOFF_TXT="$ONEDRIVE_DIR/.handoff-clipboard.txt"
+HANDOFF_META="$ONEDRIVE_DIR/.handoff-meta.json"
+STATE_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/handoff-last-ts"
+
+[[ -f "$HANDOFF_META" && -f "$HANDOFF_TXT" ]] || exit 0
+command -v jq >/dev/null 2>&1 || exit 0
+command -v wl-copy >/dev/null 2>&1 || exit 0
+
+from="$(jq -r '.from // empty' "$HANDOFF_META" 2>/dev/null || true)"
+ts="$(jq -r '.ts // empty' "$HANDOFF_META" 2>/dev/null || true)"
+preview="$(jq -r '.preview // empty' "$HANDOFF_META" 2>/dev/null || true)"
+
+[[ "$from" == "windows" && -n "$ts" ]] || exit 0
+
+last_ts=""
+[[ -f "$STATE_FILE" ]] && last_ts="$(cat "$STATE_FILE" 2>/dev/null || true)"
+[[ "$ts" == "$last_ts" ]] && exit 0
+
+# Ensure Wayland environment is set when launched from systemd --user
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+if [[ -z "${WAYLAND_DISPLAY:-}" ]]; then
+  for sock in "$XDG_RUNTIME_DIR"/wayland-*; do
+    [[ -S "$sock" ]] || continue
+    export WAYLAND_DISPLAY="$(basename "$sock")"
+    break
+  done
+fi
+
+[[ -n "${WAYLAND_DISPLAY:-}" ]] || exit 0
+
+wl-copy <"$HANDOFF_TXT"
+
+mkdir -p "$(dirname "$STATE_FILE")"
+printf '%s\n' "$ts" >"$STATE_FILE"
+
+[[ -z "$preview" ]] && preview="$(tr '\r\n\t' '   ' <"$HANDOFF_TXT" | sed 's/  */ /g' | cut -c1-80)"
+omarchy-notification-send -t 4500 "Clipboard from Windows" "$preview" >/dev/null 2>&1 || true

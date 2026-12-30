@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+VENV_PY="$HOME/.local/share/gemini-voice/.venv/bin/python"
+SCRIPT="$HOME/.local/share/gemini-voice/assistant.py"
+STATE_DIR="$HOME/.local/state/gemini-voice"
+PID_FILE="$STATE_DIR/pid"
+LOG_FILE="$STATE_DIR/assistant.log"
+CONFIG_FILE="$HOME/.config/gemini-voice/config.json"
+
+mkdir -p "$STATE_DIR" "$(dirname "$CONFIG_FILE")"
+
+is_running() {
+  if [[ -f "$PID_FILE" ]]; then
+    local pid
+    pid="$(cat "$PID_FILE" 2>/dev/null || true)"
+    if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+      return 0
+    fi
+  fi
+  return 1
+}
+
+cmd="${1:-toggle}"
+shift || true
+
+case "$cmd" in
+  start)
+    if is_running; then
+      exit 0
+    fi
+    setsid "$VENV_PY" "$SCRIPT" "$@" >"$LOG_FILE" 2>&1 </dev/null &
+    ;;
+  stop)
+    if is_running; then
+      kill -TERM "$(cat "$PID_FILE")" 2>/dev/null || true
+    fi
+    ;;
+  toggle)
+    if is_running; then
+      kill -TERM "$(cat "$PID_FILE")" 2>/dev/null || true
+    else
+      setsid "$VENV_PY" "$SCRIPT" "$@" >"$LOG_FILE" 2>&1 </dev/null &
+    fi
+    ;;
+  toggle-screen)
+    if is_running; then
+      kill -USR1 "$(cat "$PID_FILE")" 2>/dev/null || true
+    else
+      setsid "$VENV_PY" "$SCRIPT" --screen "$@" >"$LOG_FILE" 2>&1 </dev/null &
+    fi
+    ;;
+  mute|toggle-mute)
+    if is_running; then
+      kill -USR2 "$(cat "$PID_FILE")" 2>/dev/null || true
+    fi
+    ;;
+  set-key)
+    key="${1:-}"
+    if [[ -z "$key" ]]; then
+      read -rsp "Paste your Gemini API key (from aistudio.google.com): " key
+      echo
+    fi
+    if [[ -z "$key" ]]; then
+      echo "No key provided." >&2
+      exit 1
+    fi
+    "$VENV_PY" - "$CONFIG_FILE" "$key" <<'PY'
+import json, os, sys
+from pathlib import Path
+cfg_path = Path(sys.argv[1])
+key = sys.argv[2].strip()
+data = json.loads(cfg_path.read_text()) if cfg_path.exists() else {}
+data["api_key"] = key
+cfg_path.parent.mkdir(parents=True, exist_ok=True)
+cfg_path.write_text(json.dumps(data, indent=2) + "\n")
+os.chmod(cfg_path, 0o600)
+print(f"Saved API key to {cfg_path}")
+PY
+    ;;
+  status)
+    if [[ -f "$STATE_DIR/state.json" ]]; then
+      cat "$STATE_DIR/state.json"
+      echo
+    else
+      echo '{"running":false,"status":"idle"}'
+    fi
+    ;;
+  logs)
+    tail -n 50 "$LOG_FILE" 2>/dev/null || echo "No logs yet."
+    ;;
+  *)
+    echo "Usage: gemini-voice {toggle|start|stop|toggle-screen|mute|set-key [KEY]|status|logs}" >&2
+    exit 1
+    ;;
+esac

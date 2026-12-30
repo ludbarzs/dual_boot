@@ -1,0 +1,6 @@
+[Unit]
+Description=Apply cross-OS handoff clipboard from Windows
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/handoff-apply

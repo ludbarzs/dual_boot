@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch OneDrive for cross-OS handoff clipboard from Windows
+
+[Path]
+PathChanged=%h/OneDrive/.handoff-meta.json
+
+[Install]
+WantedBy=default.target

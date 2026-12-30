@@ -86,7 +86,7 @@ BarWidget {
           fontFamily: Style.font.family
           onClicked: {
             root.popupOpen = false
-            Quickshell.execDetached(["sudo", "/usr/local/bin/to-windows"])
+            Quickshell.execDetached(["/home/arvils/.local/bin/switch-to-windows"])
           }
         }
       }

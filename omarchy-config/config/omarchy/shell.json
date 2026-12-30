@@ -18,7 +18,13 @@
       ],
       "centerBegin": [
         {
+          "id": "omarchy.media"
+        },
+        {
           "id": "omarchy.indicators"
+        },
+        {
+          "id": "arvils.gemini-voice"
         }
       ],
       "center": [
@@ -60,9 +66,6 @@
         },
         {
           "id": "community.pomodoro"
-        },
-        {
-          "id": "omarchy.media"
         },
         {
           "id": "omarchy.system-update"

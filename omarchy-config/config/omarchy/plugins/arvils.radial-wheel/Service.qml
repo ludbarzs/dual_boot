@@ -28,13 +28,15 @@ Scope {
 
   // Extra keyboard-only hotkeys while the wheel is open
   readonly property var extraKeys: ({
+    "F": ["foot", "--app-id=TUI.float", "-e", "/home/arvils/.local/bin/school-grep"],
+    "T": ["foot", "--app-id=TUI.float", "-e", "/home/arvils/.local/bin/tv-play"],
     "N": ["/home/arvils/.local/bin/tv-nuvio", "--remote"],
     "y": ["foot", "--app-id=TUI.float", "-e", "/home/arvils/.local/bin/yt-search"],
     "u": ["/home/arvils/.local/bin/phone-push-url"],
     "v": ["/home/arvils/.local/bin/phone-clipboard"],
     "V": ["foot", "--app-id=TUI.float", "-e", "/home/arvils/.local/bin/phone-send"],
     "x": ["/home/arvils/.local/bin/phone-gallery"],
-    "w": ["sudo", "/usr/local/bin/to-windows"],
+    "w": ["/home/arvils/.local/bin/switch-to-windows"],
     "/": ["/home/arvils/.local/bin/my-tour"]
   })
 

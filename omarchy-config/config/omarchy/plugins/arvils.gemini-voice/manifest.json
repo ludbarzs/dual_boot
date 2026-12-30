@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "arvils.gemini-voice",
+  "name": "Gemini Voice",
+  "version": "1.0.0",
+  "author": "arvils",
+  "description": "Real-time Gemini Live voice and screen desktop assistant",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Gemini Voice",
+    "description": "Real-time Gemini Live voice and screen desktop assistant",
+    "category": "Tools",
+    "allowMultiple": false,
+    "defaultSection": "centerBegin"
+  }
+}

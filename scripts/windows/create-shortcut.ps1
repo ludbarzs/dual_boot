@@ -1,4 +1,6 @@
-# Creates a Desktop shortcut "Switch to Omarchy" that runs to-linux.ps1 elevated.
+# Creates:
+#   1. Elevated Desktop shortcut "Switch to Omarchy" -> to-linux.ps1
+#   2. Hidden Startup shortcut "Omarchy Clipboard Handoff" -> handoff-watch.ps1
 
 $ErrorActionPreference = "Stop"
 
@@ -26,3 +28,22 @@ $bytes[0x15] = $bytes[0x15] -bor 0x20
 [System.IO.File]::WriteAllBytes($lnkPath, $bytes)
 
 Write-Host "Created elevated shortcut at: $lnkPath"
+
+# Register hidden Startup watcher for cross-OS clipboard handoff from Omarchy
+$watchPath = Join-Path $PSScriptRoot "handoff-watch.ps1"
+if (Test-Path $watchPath) {
+    $startupDir = [Environment]::GetFolderPath("Startup")
+    $watchLnk = Join-Path $startupDir "Omarchy Clipboard Handoff.lnk"
+    $wShortcut = $shell.CreateShortcut($watchLnk)
+    $wShortcut.TargetPath = "powershell.exe"
+    $wShortcut.Arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$watchPath`""
+    $wShortcut.WorkingDirectory = $PSScriptRoot
+    $wShortcut.WindowStyle = 7
+    $wShortcut.Description = "Syncs cross-OS clipboard handoff from Omarchy via OneDrive"
+    $wShortcut.Save()
+    Write-Host "Created Startup clipboard watcher at: $watchLnk"
+
+    # Start it right away so it's active without needing a re-login
+    Start-Process powershell.exe -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$watchPath`""
+    Write-Host "Started Omarchy Clipboard Handoff watcher."
+}

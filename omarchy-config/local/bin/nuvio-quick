@@ -179,7 +179,8 @@ def main() -> int:
             "fzf",
             "--delimiter=\t",
             "--with-nth=3..",
-            "--header=Nuvio (WS 6)  ·  Enter: Open in Nuvio  ·  Type to filter Recently Watched / Library  ·  Esc: Cancel",
+            "--expect=ctrl-t",
+            "--header=Nuvio  ·  Enter: Laptop (WS 6)  ·  Ctrl+T: Samsung TV  ·  Esc: Cancel",
             "--prompt=󰿎 ",
             "--height=100%",
             "--reverse",
@@ -192,7 +193,14 @@ def main() -> int:
     if fzf.returncode != 0 or not fzf.stdout.strip():
         return 0
 
-    parts = fzf.stdout.strip().split("\t", 2)
+    out_lines = fzf.stdout.splitlines()
+    key = out_lines[0].strip() if out_lines else ""
+    sel = out_lines[1].strip() if len(out_lines) > 1 else ""
+    if not sel:
+        return 0
+    to_tv = (key == "ctrl-t")
+
+    parts = sel.split("\t", 2)
     if len(parts) < 3:
         return 0
     mtype, mid, label = parts
@@ -217,7 +225,8 @@ def main() -> int:
                 "fzf",
                 "--delimiter=\t",
                 "--with-nth=3..",
-                "--header=Search Results  ·  Enter: Open in Nuvio (WS 6)  ·  Esc: Cancel",
+                "--expect=ctrl-t",
+                "--header=Search Results  ·  Enter: Laptop (WS 6)  ·  Ctrl+T: Samsung TV  ·  Esc: Cancel",
                 "--prompt=󰿎 ",
                 "--height=100%",
                 "--reverse",
@@ -229,9 +238,22 @@ def main() -> int:
         )
         if fzf2.returncode != 0 or not fzf2.stdout.strip():
             return 0
-        mtype, mid, label = fzf2.stdout.strip().split("\t", 2)
+        out2 = fzf2.stdout.splitlines()
+        key2 = out2[0].strip() if out2 else ""
+        sel2 = out2[1].strip() if len(out2) > 1 else ""
+        if not sel2:
+            return 0
+        if key2 == "ctrl-t":
+            to_tv = True
+        mtype, mid, label = sel2.split("\t", 2)
 
-    open_in_nuvio_ws6(mtype, mid, label)
+    if to_tv:
+        subprocess.run(
+            [str(pathlib.Path.home() / ".local/bin/tv-play"), "--type", mtype, "--id", mid],
+            check=False,
+        )
+    else:
+        open_in_nuvio_ws6(mtype, mid, label)
     return 0
 
 

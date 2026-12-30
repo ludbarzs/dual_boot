@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# User-level wrapper for switching from Omarchy to Windows:
+#   1. Saves the current Wayland text clipboard to ~/OneDrive/.handoff-clipboard.txt
+#      (+ .handoff-meta.json) so Windows can pick it up on wake.
+#   2. Stops onedrive --monitor briefly, runs a deterministic `onedrive --sync`
+#      so all school/OneDrive files + the handoff clipboard are uploaded before
+#      hibernating, then restarts onedrive.service (so it's ready on resume).
+#   3. Calls `sudo /usr/local/bin/to-windows` to hibernate & boot into Windows.
+
+set -euo pipefail
+
+ONEDRIVE_DIR="$HOME/OneDrive"
+HANDOFF_TXT="$ONEDRIVE_DIR/.handoff-clipboard.txt"
+HANDOFF_META="$ONEDRIVE_DIR/.handoff-meta.json"
+STATE_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/handoff-last-ts"
+
+notify() {
+  omarchy-notification-send -t 3500 "$1" "${2:-}" >/dev/null 2>&1 || true
+}
+
+notify "Switching to Windows" "Saving clipboard & syncing OneDrive..."
+
+# 1. Save Wayland text clipboard to OneDrive handoff file (capped at 512 KB)
+saved_clip=0
+if [[ -d "$ONEDRIVE_DIR" ]] && command -v wl-paste >/dev/null 2>&1; then
+  clip_tmp="$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/handoff-clip-XXXXXX")"
+  if timeout 2 wl-paste --no-newline --type text/plain 2>/dev/null | head -c 524288 >"$clip_tmp" \
+     || timeout 2 wl-paste --no-newline 2>/dev/null | head -c 524288 >"$clip_tmp"; then
+    if [[ -s "$clip_tmp" ]] && ! grep -qPa '\x00' "$clip_tmp" 2>/dev/null; then
+      mv -f "$clip_tmp" "$HANDOFF_TXT"
+      ts="$(date +%s)"
+      preview="$(tr '\r\n\t' '   ' <"$HANDOFF_TXT" | sed 's/  */ /g' | cut -c1-80)"
+      jq -n --arg from "omarchy" --argjson ts "$ts" --arg preview "$preview" \
+        '{from: $from, ts: $ts, preview: $preview}' >"$HANDOFF_META"
+      mkdir -p "$(dirname "$STATE_FILE")"
+      printf '%s\n' "$ts" >"$STATE_FILE"
+      saved_clip=1
+    else
+      rm -f "$clip_tmp"
+    fi
+  else
+    rm -f "$clip_tmp"
+  fi
+fi
+
+# 2. Force a clean OneDrive sync before hibernating
+if [[ -d "$ONEDRIVE_DIR" ]] && command -v onedrive >/dev/null 2>&1; then
+  was_active=0
+  if systemctl --user is-active --quiet onedrive.service 2>/dev/null; then
+    was_active=1
+    systemctl --user stop onedrive.service >/dev/null 2>&1 || true
+  fi
+
+  sync_ok=0
+  if timeout 45 onedrive --sync >/dev/null 2>&1; then
+    sync_ok=1
+  fi
+
+  if (( was_active == 1 )); then
+    systemctl --user start onedrive.service >/dev/null 2>&1 || true
+  fi
+
+  if (( sync_ok == 1 )); then
+    if (( saved_clip == 1 )); then
+      notify "OneDrive synced ✓" "Clipboard saved · Hibernating to Windows..."
+    else
+      notify "OneDrive synced ✓" "Hibernating to Windows..."
+    fi
+  else
+    notify "OneDrive sync skipped" "Offline or timed out · Proceeding to Windows..."
+  fi
+fi
+
+exec sudo /usr/local/bin/to-windows "$@"

@@ -18,6 +18,7 @@ mkdir -p \
   "$HOME/.config/omasnap" \
   "$HOME/.config/sunshine" \
   "$HOME/.config/onlyoffice" \
+  "$HOME/.config/systemd/user" \
   "$HOME/.local/bin"
 
 cp -a "$SCRIPT_DIR/config/hypr/." "$HOME/.config/hypr/"
@@ -31,12 +32,25 @@ cp "$SCRIPT_DIR/config/omasnap/omasnap.conf" "$HOME/.config/omasnap/omasnap.conf
 cp "$SCRIPT_DIR/config/sunshine/apps.json" "$HOME/.config/sunshine/apps.json"
 cp "$SCRIPT_DIR/config/onlyoffice/DesktopEditors.conf" "$HOME/.config/onlyoffice/DesktopEditors.conf"
 cp "$SCRIPT_DIR/config/mimeapps.list" "$HOME/.config/mimeapps.list"
+if [[ -d "$SCRIPT_DIR/config/systemd/user" ]]; then
+  cp -a "$SCRIPT_DIR/config/systemd/user/." "$HOME/.config/systemd/user/"
+fi
 
-echo "==> 2. Restoring ~/.local/bin scripts & ~/Documents/brainrot-tiktok-ext..."
+echo "==> 2. Restoring ~/.local/bin scripts, ~/.local/share engines & ~/Documents/brainrot-tiktok-ext..."
 for bin in "$SCRIPT_DIR/local/bin/"*; do
   [[ -f "$bin" ]] || continue
   install -m 0755 "$bin" "$HOME/.local/bin/$(basename "$bin")"
 done
+mkdir -p "$HOME/.local/share/gemini-voice" "$HOME/.local/share/nuvio-tv-remote" "$HOME/.config/gemini-voice"
+cp "$SCRIPT_DIR/local/share/gemini-voice/assistant.py" "$HOME/.local/share/gemini-voice/assistant.py"
+chmod 0755 "$HOME/.local/share/gemini-voice/assistant.py"
+cp "$SCRIPT_DIR/local/share/nuvio-tv-remote/lan-cast.js" "$HOME/.local/share/nuvio-tv-remote/lan-cast.js"
+if [[ ! -f "$HOME/.config/gemini-voice/config.json" ]]; then
+  install -m 0600 "$SCRIPT_DIR/config/gemini-voice/config.example.json" "$HOME/.config/gemini-voice/config.json"
+fi
+if command -v uv >/dev/null 2>&1 && [[ ! -x "$HOME/.local/share/gemini-voice/.venv/bin/python" ]]; then
+  (cd "$HOME/.local/share/gemini-voice" && (uv venv --python 3.12 2>/dev/null || uv venv) && uv pip install --upgrade google-genai pillow) || true
+fi
 mkdir -p "$HOME/Documents"
 rm -rf "$HOME/Documents/brainrot-tiktok-ext"
 cp -a "$SCRIPT_DIR/documents/brainrot-tiktok-ext" "$HOME/Documents/brainrot-tiktok-ext"
@@ -64,6 +78,7 @@ fi
 
 echo "==> 5. Installing Sunshine Admin web app (keeping Sunshine off on boot for battery)..."
 systemctl --user daemon-reload
+systemctl --user enable --now handoff-clipboard.path 2>/dev/null || true
 systemctl --user disable app-dev.lizardbyte.app.Sunshine.service 2>/dev/null || true
 omarchy-webapp-install "Sunshine Admin" "https://localhost:47990" \
   "/usr/share/sunshine/web/images/logo-sunshine-45.png" \
@@ -106,6 +121,7 @@ if command -v ufw >/dev/null 2>&1; then
   sudo ufw allow in proto udp from 192.168.0.0/16 to any port 1714:1764 comment 'KDE Connect' >/dev/null
   sudo ufw allow in on tailscale0 to any port 1714:1764 proto tcp comment 'KDE Connect (Tailscale)' >/dev/null
   sudo ufw allow in on tailscale0 to any port 1714:1764 proto udp comment 'KDE Connect (Tailscale)' >/dev/null
+  sudo ufw allow in proto tcp from 192.168.0.0/16 to any port 11479 comment 'Nuvio TV LAN Cast' >/dev/null
   sudo ufw reload
 fi
 

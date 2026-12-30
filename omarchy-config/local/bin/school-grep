@@ -1,0 +1,330 @@
+#!/usr/bin/env python3
+"""
+Full-text fuzzy search INSIDE files in ~/OneDrive/School (PDF, DOCX, PPTX, XLSX,
+MD, TYP, TXT, PY, etc.) using fzf + ripgrep with an incremental local text cache.
+  - Enter:     Open matching file maximized on Workspace 5
+  - Alt+Enter: Open containing folder in Folio on Workspace 5
+"""
+
+import concurrent.futures
+import hashlib
+import json
+import os
+import pathlib
+import re
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ET
+import zipfile
+
+SCHOOL_DIR = pathlib.Path.home() / "OneDrive/School"
+if not SCHOOL_DIR.is_dir():
+    SCHOOL_DIR = pathlib.Path.home() / "OneDrive"
+
+CACHE_DIR = pathlib.Path(os.environ.get("XDG_CACHE_HOME", pathlib.Path.home() / ".cache")) / "school-grep"
+INDEX_DIR = CACHE_DIR / "texts"
+META_FILE = CACHE_DIR / "meta.json"
+
+PLAIN_EXTS = {
+    ".md", ".txt", ".typ", ".py", ".sh", ".json", ".yaml", ".yml",
+    ".toml", ".csv", ".tex", ".html", ".css", ".js", ".ts", ".c", ".cpp", ".h", ".rs",
+}
+DOC_EXTS = {".pdf", ".docx", ".pptx", ".xlsx"}
+
+
+def extract_pdf(path: pathlib.Path) -> str:
+    res = subprocess.run(
+        ["pdftotext", "-layout", str(path), "-"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        errors="ignore",
+        timeout=20,
+    )
+    if res.returncode != 0 or not res.stdout:
+        return ""
+    pages = res.stdout.split("\x0c")
+    out_lines: list[str] = []
+    for idx, page in enumerate(pages, 1):
+        for line in page.splitlines():
+            s = re.sub(r"\s+", " ", line).strip()
+            if s:
+                out_lines.append(f"[p.{idx}] {s}")
+    return "\n".join(out_lines)
+
+
+def extract_office_xml(path: pathlib.Path, ext: str) -> str:
+    lines: list[str] = []
+    try:
+        with zipfile.ZipFile(path, "r") as zf:
+            names = zf.namelist()
+            if ext == ".docx":
+                targets = [n for n in names if n.startswith("word/") and n.endswith(".xml") and ("document" in n or "header" in n or "footer" in n)]
+            elif ext == ".pptx":
+                targets = sorted(n for n in names if re.match(r"ppt/slides/slide\d+\.xml$", n))
+            elif ext == ".xlsx":
+                targets = [n for n in names if n == "xl/sharedStrings.xml"]
+            else:
+                targets = []
+
+            for idx, name in enumerate(targets, 1):
+                try:
+                    data = zf.read(name)
+                    root = ET.fromstring(data)
+                    texts = [t.strip() for t in root.itertext() if t and t.strip()]
+                    if not texts:
+                        continue
+                    prefix = f"[slide {idx}] " if ext == ".pptx" else ""
+                    chunk = re.sub(r"\s+", " ", " ".join(texts))
+                    # Break into ~160-char lines so ripgrep matches stay readable
+                    for i in range(0, len(chunk), 160):
+                        lines.append(f"{prefix}{chunk[i:i+160]}")
+                except Exception:
+                    continue
+    except Exception:
+        return ""
+    return "\n".join(lines)
+
+
+def cache_path_for(rel: str) -> pathlib.Path:
+    # Preserve relative path inside INDEX_DIR so ripgrep output shows real relative path!
+    return INDEX_DIR / (rel + ".txt")
+
+
+def sync_cache() -> None:
+    INDEX_DIR.mkdir(parents=True, exist_ok=True)
+    meta: dict[str, list] = {}
+    if META_FILE.is_file():
+        try:
+            meta = json.loads(META_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            meta = {}
+
+    seen: set[str] = set()
+    to_extract: list[tuple[str, pathlib.Path, str, list]] = []
+
+    for root, dirs, filenames in os.walk(SCHOOL_DIR):
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        for fn in filenames:
+            if fn.startswith("."):
+                continue
+            ext = os.path.splitext(fn)[1].lower()
+            if ext not in PLAIN_EXTS and ext not in DOC_EXTS:
+                continue
+            full = pathlib.Path(root) / fn
+            rel = os.path.relpath(full, SCHOOL_DIR)
+            seen.add(rel)
+            try:
+                st = full.stat()
+            except OSError:
+                continue
+            sig = [int(st.st_mtime), st.st_size]
+            cpath = cache_path_for(rel)
+            if meta.get(rel) == sig and cpath.is_file():
+                continue
+            to_extract.append((rel, full, ext, sig))
+
+    # Remove stale cache entries for deleted files
+    for old_rel in list(meta.keys()):
+        if old_rel not in seen:
+            meta.pop(old_rel, None)
+            old_c = cache_path_for(old_rel)
+            try:
+                old_c.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    if to_extract:
+        sys.stderr.write(f"Indexing {len(to_extract)} new/updated school file(s)...\n")
+        sys.stderr.flush()
+
+        def worker(item: tuple[str, pathlib.Path, str, list]) -> tuple[str, list, bool]:
+            rel, full, ext, sig = item
+            try:
+                if ext in PLAIN_EXTS:
+                    text = full.read_text(encoding="utf-8", errors="ignore")
+                elif ext == ".pdf":
+                    text = extract_pdf(full)
+                else:
+                    text = extract_office_xml(full, ext)
+                cpath = cache_path_for(rel)
+                cpath.parent.mkdir(parents=True, exist_ok=True)
+                cpath.write_text(text, encoding="utf-8", errors="ignore")
+                return rel, sig, True
+            except Exception:
+                return rel, sig, False
+
+        workers = min(8, os.cpu_count() or 4)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+            for rel, sig, ok in ex.map(worker, to_extract):
+                if ok:
+                    meta[rel] = sig
+
+        META_FILE.write_text(json.dumps(meta), encoding="utf-8")
+
+
+def run_query(query: str) -> int:
+    q = query.strip()
+    if len(q) < 2:
+        return 0
+    proc = subprocess.Popen(
+        [
+            "rg",
+            "--no-heading",
+            "--line-number",
+            "--color=always",
+            "--smart-case",
+            "--max-count=8",
+            "--max-columns=180",
+            "--max-columns-preview",
+            "--",
+            q,
+            ".",
+        ],
+        cwd=str(INDEX_DIR),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        errors="ignore",
+    )
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        # Strip leading "./" and trailing ".txt" from the path field
+        # Format: \x1b[...m./path/to/file.pdf.txt\x1b[0m:...
+        cleaned = re.sub(r"^((?:\x1b\[[0-9;]*m)*)\./", r"\1", line)
+        cleaned = re.sub(r"\.txt((?:\x1b\[[0-9;]*m)*):", r"\1:", cleaned, count=1)
+        sys.stdout.write(cleaned)
+    proc.wait()
+    return 0
+
+
+def clients() -> list[dict]:
+    out = subprocess.check_output(["hyprctl", "clients", "-j"], text=True)
+    return json.loads(out)
+
+
+def open_detached(key: str, target: str) -> None:
+    time.sleep(0.15)
+    subprocess.run(
+        ["hyprctl", "eval", "o.workspaces.focus(5)()"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+    before = {c.get("address") for c in clients() if c.get("address")}
+
+    if key == "alt-enter":
+        cmd = ["uwsm-app", "--", "folio", os.path.dirname(target)]
+    else:
+        cmd = ["uwsm-app", "--", "xdg-open", target]
+
+    subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+
+    if key == "alt-enter":
+        return
+
+    for _ in range(60):
+        time.sleep(0.1)
+        for c in clients():
+            addr = c.get("address")
+            cls = c.get("class") or ""
+            if addr and addr not in before and cls != "TUI.float":
+                lua = (
+                    f'for _, w in ipairs(hl.get_windows()) do '
+                    f'if tostring(w.address) == "{addr}" then '
+                    f'if not w.workspace or w.workspace.id ~= 5 then '
+                    f'hl.dispatch(hl.dsp.window.move({{ workspace = "5", follow = true, window = "address:" .. w.address }})) '
+                    f'end '
+                    f'if w.floating then '
+                    f'hl.dispatch(hl.dsp.window.float({{ action = "unset", window = w }})) '
+                    f'end '
+                    f'hl.dispatch(hl.dsp.window.fullscreen({{ mode = "maximized", action = "set", window = w }})) '
+                    f'hl.dispatch(hl.dsp.focus({{ window = w }})) '
+                    f'break '
+                    f'end end'
+                )
+                subprocess.run(
+                    ["hyprctl", "eval", lua],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                return
+
+
+def main() -> int:
+    if len(sys.argv) >= 3 and sys.argv[1] == "--query":
+        return run_query(sys.argv[2])
+    if len(sys.argv) == 2 and sys.argv[1] == "--index":
+        sync_cache()
+        return 0
+    if len(sys.argv) == 4 and sys.argv[1] == "--open":
+        open_detached(sys.argv[2], sys.argv[3])
+        return 0
+
+    sync_cache()
+
+    self_path = os.path.abspath(__file__)
+    reload_cmd = f"{sys.executable} {self_path} --query {{q}}"
+    preview_cmd = (
+        f"file={{1}}; line={{2}}; "
+        f"start=$(( line > 4 ? line - 4 : 1 )); end=$(( line + 12 )); "
+        f"sed -n \"${{start}},${{end}}p\" {str(INDEX_DIR)!r}/\"${{file}}.txt\" 2>/dev/null"
+    )
+
+    fzf = subprocess.run(
+        [
+            "fzf",
+            "--ansi",
+            "--disabled",
+            "--delimiter=:",
+            "--header=Search INSIDE School Files (PDF/DOCX/PPTX/XLSX/MD/TYP)  ·  Enter: Open WS 5  ·  Alt+Enter: Folder",
+            "--prompt=󰈞 ",
+            "--expect=alt-enter",
+            "--height=100%",
+            "--reverse",
+            "--bind", f"change:reload:{reload_cmd} || true",
+            "--preview", preview_cmd,
+            "--preview-window=down:38%:wrap",
+        ],
+        input="",
+        text=True,
+        stdout=subprocess.PIPE,
+    )
+    if fzf.returncode != 0 or not fzf.stdout:
+        return 0
+
+    lines = fzf.stdout.splitlines()
+    key = lines[0].strip() if len(lines) >= 1 else ""
+    sel = lines[1].strip() if len(lines) >= 2 else ""
+    if not sel:
+        return 0
+
+    # Strip ANSI codes and grab filename before first ':'
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", sel)
+    rel = plain.split(":", 1)[0]
+    if not rel:
+        return 0
+
+    target = str(SCHOOL_DIR / rel)
+    if not os.path.exists(target):
+        return 0
+
+    subprocess.Popen(
+        [sys.executable, self_path, "--open", key, target],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

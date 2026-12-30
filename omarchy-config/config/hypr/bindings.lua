@@ -8,6 +8,12 @@
 o.bind("SUPER + Z", "Personal Radial Wheel", "omarchy-shell -q arvils.radial-wheel toggle")
 
 -- =============================================================================
+-- Gemini Live Voice Assistant
+-- =============================================================================
+o.bind("SUPER + ALT + V", "Gemini Voice (toggle)", "/home/arvils/.local/bin/gemini-voice toggle")
+o.bind("SUPER + ALT + SHIFT + V", "Gemini Voice (screen share)", "/home/arvils/.local/bin/gemini-voice toggle-screen")
+
+-- =============================================================================
 -- Core Navigation, Apps & Capture
 -- =============================================================================
 o.bind("SUPER + D", "Apps", { menu = "apps" })
