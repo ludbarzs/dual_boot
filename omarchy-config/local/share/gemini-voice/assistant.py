@@ -8,16 +8,22 @@ and google-genai Live API for native bidirectional voice + tool calling.
 from __future__ import annotations
 
 import argparse
+import array
 import asyncio
 import io
 import json
+import math
 import os
+import re
 import shlex
 import signal
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -42,6 +48,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     ],
     "voice": "Kore",
     "echo_guard": True,
+    "idle_timeout_seconds": 30,
+    "duck_volume_percent": 18,
     "daily_token_budget": 250000,
     "screen_share_on_start": False,
     "screen_fps": 0.5,
@@ -50,17 +58,22 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "You are a fast, friendly, concise real-time voice assistant running on the user's "
         "Omarchy Linux (Hyprland) desktop. Speak naturally in short, conversational sentences "
         "suitable for audio: avoid markdown, bullet points, code blocks, or reading raw URLs aloud. "
-        "You can control the user's Samsung Frame TV directly using the control_samsung_tv tool "
-        "(volume up/down with repeat count, mute, pause/play, navigation, home/back/source, "
-        "power on/off, art mode, rotate, cast screen to TV, status), and you can search and "
-        "instantly play any movie or TV show on their Samsung TV's Nuvio app using "
-        "play_on_tv_nuvio(query), open any movie or TV show on their laptop's Nuvio "
-        "Desktop app (Workspace 6) using play_on_laptop_nuvio(query), or check their "
-        "Nuvio Continue Watching / Library list using get_nuvio_continue_watching(). "
-        "You can also control YouTube Music, Brainrot mode, Study mode, and ring their phone via "
-        "control_personal_actions, see their screen via see_screen, and control Hyprland/shell "
-        "commands via your other tools. Always execute requested TV or desktop actions immediately "
-        "without asking for confirmation unless it is destructive."
+        "You have direct tools for: "
+        "1) Music & Video: play_youtube_music (search & play/queue on YouTube Music), "
+        "youtube_search_or_play (search or play YouTube videos in Firefox), "
+        "play_on_tv_nuvio / play_on_laptop_nuvio / get_nuvio_continue_watching, "
+        "and control_samsung_tv (remote keys, volume, power, art mode, cast). "
+        "2) Audio & Bluetooth: set_volume, control_audio_output (switch speakers/headphones/Bluetooth), "
+        "and control_bluetooth (list/connect/disconnect/pair devices). "
+        "3) Phone (KDE Connect): phone_actions (battery, push current browser URL, send clipboard/text, ring). "
+        "4) Productivity & School: productivity_tools (reminders, pomodoro, read/add/complete Todo items), "
+        "and search_school_notes (search & open notes in ~/OneDrive/School). "
+        "5) Desktop & System: see_screen, get_desktop_state, manage_window (close/fullscreen/float/move), "
+        "switch_workspace_or_focus, open_app_or_url, control_system (brightness, night light, power profile, "
+        "OneDrive status, lock, sleep, switch to Windows), control_personal_actions (YTM play/pause/skip, "
+        "Brainrot mode, Study mode), type_or_copy_text, and run_shell_command. "
+        "Execute requested actions immediately without asking for confirmation, EXCEPT ask first before "
+        "destructive/reboot actions like switch_to_windows or sleep."
     ),
 }
 
@@ -480,6 +493,200 @@ def build_tools(enable_google_search: bool) -> list[types.Tool]:
                 "required": ["action"],
             },
         ),
+        types.FunctionDeclaration(
+            name="play_youtube_music",
+            description=(
+                "Search YouTube Music (Pear Desktop) for a song, artist, or album and immediately "
+                "play it, play it next, or add it to the queue."
+            ),
+            parameters={
+                "type": "OBJECT",
+                "properties": {
+                    "query": {
+                        "type": "STRING",
+                        "description": "Song, artist, or album to search for.",
+                    },
+                    "mode": {
+                        "type": "STRING",
+                        "description": "One of: 'play_now' (default), 'play_next', 'queue'.",
+                    },
+                },
+                "required": ["query"],
+            },
+        ),
+        types.FunctionDeclaration(
+            name="youtube_search_or_play",
+            description=(
+                "Search YouTube and either immediately play the top matching video in Firefox "
+                "(Workspace 1), open the YouTube search results page, or list the top 5 matching videos."
+            ),
+            parameters={
+                "type": "OBJECT",
+                "properties": {
+                    "query": {
+                        "type": "STRING",
+                        "description": "Video topic, title, or channel to search for.",
+                    },
+                    "mode": {
+                        "type": "STRING",
+                        "description": "One of: 'play' (default, opens top video), 'search' (opens search page), 'list' (returns top 5 titles without opening).",
+                    },
+                },
+                "required": ["query"],
+            },
+        ),
+        types.FunctionDeclaration(
+            name="control_audio_output",
+            description="List PipeWire audio output devices (speakers, headphones, Bluetooth, HDMI) or switch the active output device.",
+            parameters={
+                "type": "OBJECT",
+                "properties": {
+                    "action": {
+                        "type": "STRING",
+                        "description": "One of: 'list', 'switch'.",
+                    },
+                    "device_match": {
+                        "type": "STRING",
+                        "description": "Case-insensitive substring of the target device name (e.g. 'headphones', 'speaker', 'airpods', 'hdmi', 'bluetooth').",
+                    },
+                },
+                "required": ["action"],
+            },
+        ),
+        types.FunctionDeclaration(
+            name="control_bluetooth",
+            description="List paired Bluetooth devices, connect or disconnect a paired device by name, or scan and pair a new Bluetooth device.",
+            parameters={
+                "type": "OBJECT",
+                "properties": {
+                    "action": {
+                        "type": "STRING",
+                        "description": "One of: 'list', 'connect', 'disconnect', 'scan_and_pair'.",
+                    },
+                    "device_name": {
+                        "type": "STRING",
+                        "description": "Case-insensitive name (or partial name) of the Bluetooth device.",
+                    },
+                },
+                "required": ["action"],
+            },
+        ),
+        types.FunctionDeclaration(
+            name="control_system",
+            description=(
+                "Control laptop hardware & system settings: screen brightness ('brightness_up', "
+                "'brightness_down', 'brightness_set' with value 1-100), night light ('toggle_nightlight'), "
+                "power profile ('power_profile' with value 'performance', 'balanced', or 'power-saver'), "
+                "OneDrive sync status ('onedrive_status'), lock screen ('lock'), sleep ('sleep'), "
+                "or reboot into Windows ('switch_to_windows' — ALWAYS ask user to confirm first!)."
+            ),
+            parameters={
+                "type": "OBJECT",
+                "properties": {
+                    "action": {
+                        "type": "STRING",
+                        "description": "One of: 'brightness_up', 'brightness_down', 'brightness_set', 'toggle_nightlight', 'power_profile', 'onedrive_status', 'lock', 'sleep', 'switch_to_windows'.",
+                    },
+                    "value": {
+                        "type": "STRING",
+                        "description": "Optional value: brightness percent (1-100) or power profile ('performance', 'balanced', 'power-saver').",
+                    },
+                },
+                "required": ["action"],
+            },
+        ),
+        types.FunctionDeclaration(
+            name="phone_actions",
+            description=(
+                "Interact with the user's paired phone via KDE Connect: check phone battery ('battery'), "
+                "send the active browser tab URL to phone ('push_url'), send current clipboard text/image "
+                "to phone ('send_clipboard'), send specific text to phone ('send_text'), or ring phone ('ring')."
+            ),
+            parameters={
+                "type": "OBJECT",
+                "properties": {
+                    "action": {
+                        "type": "STRING",
+                        "description": "One of: 'battery', 'push_url', 'send_clipboard', 'send_text', 'ring'.",
+                    },
+                    "text": {
+                        "type": "STRING",
+                        "description": "Text or URL to send when action is 'send_text'.",
+                    },
+                },
+                "required": ["action"],
+            },
+        ),
+        types.FunctionDeclaration(
+            name="productivity_tools",
+            description=(
+                "Manage reminders, Pomodoro timer, and the user's Todo list (~/OneDrive/School/Todo.md). "
+                "Actions: 'set_reminder' (uses minutes + text), 'pomodoro_toggle', 'pomodoro_skip', "
+                "'pomodoro_reset', 'pomodoro_status', 'todo_list', 'todo_add' (uses text + optional section "
+                "'Today'/'School'/'Backlog'), 'todo_complete' (fuzzy-matches text to check off), 'todo_open'."
+            ),
+            parameters={
+                "type": "OBJECT",
+                "properties": {
+                    "action": {
+                        "type": "STRING",
+                        "description": "One of: 'set_reminder', 'pomodoro_toggle', 'pomodoro_skip', 'pomodoro_reset', 'pomodoro_status', 'todo_list', 'todo_add', 'todo_complete', 'todo_open'.",
+                    },
+                    "text": {
+                        "type": "STRING",
+                        "description": "Reminder message or todo item text.",
+                    },
+                    "minutes": {
+                        "type": "INTEGER",
+                        "description": "Delay in minutes for 'set_reminder'.",
+                    },
+                    "section": {
+                        "type": "STRING",
+                        "description": "Todo section for 'todo_add': 'Today' (default), 'School', or 'Backlog'.",
+                    },
+                },
+                "required": ["action"],
+            },
+        ),
+        types.FunctionDeclaration(
+            name="search_school_notes",
+            description=(
+                "Search filenames and full-text contents of the user's school notes in ~/OneDrive/School "
+                "(PDF, DOCX, PPTX, MD, TXT, etc.) and optionally open the best match maximized on Workspace 5."
+            ),
+            parameters={
+                "type": "OBJECT",
+                "properties": {
+                    "query": {
+                        "type": "STRING",
+                        "description": "Topic, keyword, or filename to search for.",
+                    },
+                    "open_first": {
+                        "type": "BOOLEAN",
+                        "description": "If true, immediately open the top matching file on Workspace 5.",
+                    },
+                },
+                "required": ["query"],
+            },
+        ),
+        types.FunctionDeclaration(
+            name="manage_window",
+            description="Manage the currently focused Hyprland window: close it, toggle fullscreen/maximize/float, or move it to another workspace.",
+            parameters={
+                "type": "OBJECT",
+                "properties": {
+                    "action": {
+                        "type": "STRING",
+                        "description": "One of: 'close', 'fullscreen', 'maximize', 'float', 'move_to_workspace'.",
+                    },
+                    "workspace": {
+                        "type": "INTEGER",
+                        "description": "Target workspace number (1-10) when action is 'move_to_workspace'.",
+                    },
+                },
+                "required": ["action"],
+            },
+        ),
     ]
 
     tools: list[types.Tool] = [types.Tool(function_declarations=declarations)]
@@ -743,9 +950,460 @@ async def execute_tool(name: str, args: dict[str, Any], session: Any, state: Sta
                 return {"ok": False, "error": f"Unknown volume action '{action}'"}
             return {"ok": True, "action": action}
 
+        if name == "play_youtube_music":
+            query = str(args.get("query", "")).strip()
+            mode = str(args.get("mode", "play_now") or "play_now").lower().strip()
+            if not query:
+                return {"ok": False, "error": "Provide a song, artist, or album to search."}
+
+            def _ytm_play() -> dict[str, Any]:
+                import importlib.machinery
+                import importlib.util
+
+                loader = importlib.machinery.SourceFileLoader(
+                    "ytm_search_mod", str(Path.home() / ".local/bin/ytm-search")
+                )
+                spec = importlib.util.spec_from_loader(loader.name, loader)
+                assert spec is not None
+                mod = importlib.util.module_from_spec(spec)
+                loader.exec_module(mod)
+
+                try:
+                    urllib.request.urlopen("http://127.0.0.1:26538/swagger", timeout=2.0)
+                except Exception:
+                    return {"ok": False, "error": "YouTube Music (Pear Desktop) isn't running on Workspace 10."}
+
+                raw = mod.api_req("POST", "/search", {"query": query}, timeout=10.0)
+                results = mod.extract_results(raw)
+                if not results:
+                    return {"ok": False, "error": f"No YouTube Music results found for '{query}'."}
+                vid, label = results[0]
+                if mode == "queue":
+                    mod.add_to_queue(vid, label)
+                elif mode == "play_next":
+                    mod.play_next(vid, label)
+                else:
+                    mod.play_now(vid, label)
+                return {"ok": True, "mode": mode, "track": label, "video_id": vid}
+
+            return await asyncio.to_thread(_ytm_play)
+
+        if name == "youtube_search_or_play":
+            query = str(args.get("query", "")).strip()
+            mode = str(args.get("mode", "play") or "play").lower().strip()
+            if not query:
+                return {"ok": False, "error": "Provide a YouTube search query."}
+
+            def _yt_action() -> dict[str, Any]:
+                search_url = f"https://www.youtube.com/results?search_query={urllib.parse.quote_plus(query)}"
+                if mode == "search":
+                    subprocess.Popen(
+                        ["firefox", "--new-tab", search_url],
+                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                        start_new_session=True,
+                    )
+                    subprocess.run(["hyprctl", "eval", "o.workspaces.focus(1)()"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    return {"ok": True, "mode": "search", "url": search_url}
+
+                count = 5 if mode == "list" else 1
+                proc = subprocess.run(
+                    ["yt-dlp", "--flat-playlist", "--dump-json", "--no-warnings", f"ytsearch{count}:{query}"],
+                    text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=12,
+                )
+                items = []
+                for line in (proc.stdout or "").splitlines():
+                    try:
+                        it = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    vid = it.get("id")
+                    title = (it.get("title") or "").strip()
+                    if vid and title:
+                        items.append({
+                            "title": title,
+                            "channel": (it.get("channel") or it.get("uploader") or "").strip(),
+                            "url": f"https://www.youtube.com/watch?v={vid}",
+                        })
+                if not items:
+                    return {"ok": False, "error": f"No YouTube videos found for '{query}'."}
+                if mode == "list":
+                    return {"ok": True, "results": items}
+                top = items[0]
+                subprocess.Popen(
+                    ["firefox", "--new-tab", top["url"]],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+                subprocess.run(["hyprctl", "eval", "o.workspaces.focus(1)()"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return {"ok": True, "mode": "play", "video": top}
+
+            return await asyncio.to_thread(_yt_action)
+
+        if name == "control_audio_output":
+            action = str(args.get("action", "list") or "list").lower().strip()
+            match = str(args.get("device_match", "") or "").lower().strip()
+
+            def _audio_out() -> dict[str, Any]:
+                sinks = json.loads(subprocess.check_output(["pactl", "--format=json", "list", "sinks"], text=True, timeout=5))
+                default_name = subprocess.check_output(["pactl", "get-default-sink"], text=True, timeout=5).strip()
+                formatted = [
+                    {
+                        "name": s.get("name", ""),
+                        "description": s.get("description", ""),
+                        "default": s.get("name", "") == default_name,
+                    }
+                    for s in sinks
+                ]
+                if action == "list":
+                    return {"ok": True, "sinks": formatted}
+                if action == "switch":
+                    if not match:
+                        return {"ok": False, "error": "Provide device_match.", "sinks": formatted}
+                    target = None
+                    for s in formatted:
+                        hay = f"{s['name']} {s['description']}".lower()
+                        if match in hay:
+                            target = s
+                            break
+                    if not target:
+                        return {"ok": False, "error": f"No audio output matching '{match}'.", "sinks": formatted}
+                    subprocess.run(["pactl", "set-default-sink", target["name"]], check=True, timeout=5)
+                    # Move active streams to the newly selected sink
+                    try:
+                        inputs = json.loads(subprocess.check_output(["pactl", "--format=json", "list", "sink-inputs"], text=True, timeout=5))
+                        for si in inputs:
+                            subprocess.run(["pactl", "move-sink-input", str(si["index"]), target["name"]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3)
+                    except Exception:
+                        pass
+                    return {"ok": True, "switched_to": target["description"] or target["name"]}
+                return {"ok": False, "error": f"Unknown audio output action '{action}'"}
+
+            return await asyncio.to_thread(_audio_out)
+
+        if name == "control_bluetooth":
+            action = str(args.get("action", "list") or "list").lower().strip()
+            dev_name = str(args.get("device_name", "") or "").lower().strip()
+
+            def _bt_devices(subcmd: list[str]) -> list[dict[str, str]]:
+                out = subprocess.check_output(["bluetoothctl", *subcmd], text=True, stderr=subprocess.DEVNULL, timeout=6)
+                devs = []
+                for line in out.splitlines():
+                    m = re.match(r"Device\s+([0-9A-Fa-f:]{17})\s+(.*)", line.strip())
+                    if m:
+                        devs.append({"mac": m.group(1), "name": m.group(2).strip()})
+                return devs
+
+            def _bt_action() -> dict[str, Any]:
+                paired = _bt_devices(["devices", "Paired"]) or _bt_devices(["devices"])
+                connected_macs = {d["mac"] for d in _bt_devices(["devices", "Connected"])}
+                for d in paired:
+                    d["connected"] = d["mac"] in connected_macs
+
+                if action == "list":
+                    return {"ok": True, "devices": paired}
+
+                if action in ("connect", "disconnect"):
+                    if not dev_name:
+                        return {"ok": False, "error": "Provide device_name.", "devices": paired}
+                    target = next((d for d in paired if dev_name in d["name"].lower()), None)
+                    if not target:
+                        return {"ok": False, "error": f"No paired Bluetooth device matching '{dev_name}'.", "devices": paired}
+                    res = subprocess.run(
+                        ["bluetoothctl", action, target["mac"]],
+                        text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=12,
+                    )
+                    return {"ok": res.returncode == 0, "device": target["name"], "output": (res.stdout or "").strip()[-300:]}
+
+                if action == "scan_and_pair":
+                    subprocess.run(["bluetoothctl", "power", "on"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+                    subprocess.run(["bluetoothctl", "--timeout", "6", "scan", "on"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+                    all_devs = _bt_devices(["devices"])
+                    if not dev_name:
+                        return {"ok": True, "discovered": all_devs[:15]}
+                    target = next((d for d in all_devs if dev_name in d["name"].lower()), None)
+                    if not target:
+                        return {"ok": False, "error": f"No device matching '{dev_name}' found during scan.", "discovered": all_devs[:10]}
+                    subprocess.run(["bluetoothctl", "pair", target["mac"]], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=12)
+                    subprocess.run(["bluetoothctl", "trust", target["mac"]], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+                    res = subprocess.run(["bluetoothctl", "connect", target["mac"]], text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=12)
+                    return {"ok": res.returncode == 0, "paired_and_connected": target["name"], "output": (res.stdout or "").strip()[-300:]}
+
+                return {"ok": False, "error": f"Unknown Bluetooth action '{action}'"}
+
+            return await asyncio.to_thread(_bt_action)
+
+        if name == "control_system":
+            action = str(args.get("action", "")).lower().strip()
+            val = str(args.get("value", "") or "").strip()
+
+            def _sys_action() -> dict[str, Any]:
+                if action == "brightness_up":
+                    step = val if val.isdigit() else "10"
+                    subprocess.run(["brightnessctl", "set", f"{step}%+"], check=True, timeout=5)
+                    return {"ok": True, "action": action}
+                if action == "brightness_down":
+                    step = val if val.isdigit() else "10"
+                    subprocess.run(["brightnessctl", "set", f"{step}%-"], check=True, timeout=5)
+                    return {"ok": True, "action": action}
+                if action == "brightness_set":
+                    pct = max(1, min(100, int(val or 50)))
+                    subprocess.run(["brightnessctl", "set", f"{pct}%"], check=True, timeout=5)
+                    return {"ok": True, "brightness": pct}
+                if action == "toggle_nightlight":
+                    subprocess.run(["omarchy", "toggle", "nightlight"], check=True, timeout=5)
+                    return {"ok": True, "action": action}
+                if action == "power_profile":
+                    prof = val.lower() or "balanced"
+                    if prof not in ("performance", "balanced", "power-saver"):
+                        return {"ok": False, "error": "Profile must be 'performance', 'balanced', or 'power-saver'."}
+                    subprocess.run(["powerprofilesctl", "set", prof], check=True, timeout=5)
+                    return {"ok": True, "power_profile": prof}
+                if action == "onedrive_status":
+                    active = subprocess.run(["systemctl", "--user", "is-active", "--quiet", "onedrive"]).returncode == 0
+                    recent = subprocess.run(
+                        ["journalctl", "--user", "-u", "onedrive", "-n", "6", "--no-pager", "-o", "cat"],
+                        text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=5,
+                    ).stdout.strip()
+                    return {"ok": True, "service_active": active, "recent_logs": recent[-500:]}
+                if action == "lock":
+                    subprocess.Popen(["omarchy", "lock"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    return {"ok": True, "action": "lock"}
+                if action == "sleep":
+                    subprocess.Popen(["systemctl", "suspend"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    return {"ok": True, "action": "sleep"}
+                if action == "switch_to_windows":
+                    subprocess.Popen([str(Path.home() / ".local/bin/switch-to-windows")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    return {"ok": True, "action": "switch_to_windows"}
+                return {"ok": False, "error": f"Unknown system action '{action}'"}
+
+            return await asyncio.to_thread(_sys_action)
+
+        if name == "phone_actions":
+            action = str(args.get("action", "")).lower().strip()
+            text = str(args.get("text", "") or "").strip()
+
+            def _phone() -> dict[str, Any]:
+                if action == "push_url":
+                    res = subprocess.run([str(Path.home() / ".local/bin/phone-push-url")], timeout=8)
+                    return {"ok": res.returncode == 0, "action": "push_url"}
+                if action == "send_clipboard":
+                    res = subprocess.run([str(Path.home() / ".local/bin/phone-clipboard")], timeout=8)
+                    return {"ok": res.returncode == 0, "action": "send_clipboard"}
+                devs = subprocess.check_output(["kdeconnect-cli", "-a", "--id-only"], text=True, timeout=5).strip().splitlines()
+                if not devs:
+                    return {"ok": False, "error": "No reachable phone found via KDE Connect."}
+                dev_id = devs[0].strip()
+                if action == "ring":
+                    subprocess.run(["kdeconnect-cli", "-d", dev_id, "--ring"], check=True, timeout=5)
+                    return {"ok": True, "action": "ring"}
+                if action == "send_text":
+                    if not text:
+                        return {"ok": False, "error": "Provide text to send."}
+                    flag = "--share" if text.startswith(("http://", "https://")) else "--share-text"
+                    subprocess.run(["kdeconnect-cli", "-d", dev_id, flag, text], check=True, timeout=5)
+                    return {"ok": True, "sent": text[:120]}
+                if action == "battery":
+                    out = subprocess.check_output(
+                        ["busctl", "--user", "get-property", "org.kde.kdeconnect", f"/modules/kdeconnect/devices/{dev_id}/battery", "org.kde.kdeconnect.device.battery", "charge", "isCharging"],
+                        text=True, timeout=5,
+                    ).splitlines()
+                    charge = int(out[0].split()[1]) if len(out) >= 1 and out[0].startswith("i ") else -1
+                    charging = (out[1].split()[1] == "true") if len(out) >= 2 and out[1].startswith("b ") else False
+                    return {"ok": charge >= 0, "battery_percent": charge, "charging": charging}
+                return {"ok": False, "error": f"Unknown phone action '{action}'"}
+
+            return await asyncio.to_thread(_phone)
+
+        if name == "productivity_tools":
+            action = str(args.get("action", "")).lower().strip()
+            text = str(args.get("text", "") or "").strip()
+            minutes = int(args.get("minutes") or 0)
+            section = str(args.get("section", "Today") or "Today").strip()
+            todo_path = Path.home() / "OneDrive" / "School" / "Todo.md"
+
+            def _prod() -> dict[str, Any]:
+                if action == "set_reminder":
+                    if minutes <= 0 or not text:
+                        return {"ok": False, "error": "Provide minutes (>0) and reminder text."}
+                    res = subprocess.run(["omarchy", "reminder", str(minutes), text], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=8)
+                    return {"ok": res.returncode == 0, "minutes": minutes, "text": text, "stdout": res.stdout.strip()}
+                if action.startswith("pomodoro_"):
+                    sub = action.split("_", 1)[1]
+                    res = subprocess.run(["omarchy-shell", "community.pomodoro", sub], text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=6)
+                    return {"ok": res.returncode == 0, "action": action, "output": (res.stdout or res.stderr).strip()}
+                if action == "todo_open":
+                    subprocess.Popen([str(Path.home() / ".local/bin/todo-float")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    return {"ok": True, "action": "todo_open"}
+                if action == "todo_list":
+                    if not todo_path.exists():
+                        return {"ok": True, "content": "Todo list is empty."}
+                    return {"ok": True, "content": todo_path.read_text(encoding="utf-8", errors="ignore")[:2500]}
+                if action == "todo_add":
+                    if not text:
+                        return {"ok": False, "error": "Provide todo item text."}
+                    todo_path.parent.mkdir(parents=True, exist_ok=True)
+                    content = todo_path.read_text(encoding="utf-8", errors="ignore") if todo_path.exists() else "# Todo\n\n## Today\n\n## School\n\n## Backlog\n"
+                    lines = content.splitlines()
+                    header = f"## {section}".lower()
+                    inserted = False
+                    for i, ln in enumerate(lines):
+                        if ln.strip().lower() == header:
+                            lines.insert(i + 1, f"- [ ] {text}")
+                            inserted = True
+                            break
+                    if not inserted:
+                        lines.extend(["", f"## {section}", f"- [ ] {text}"])
+                    todo_path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+                    return {"ok": True, "added": text, "section": section}
+                if action == "todo_complete":
+                    if not text or not todo_path.exists():
+                        return {"ok": False, "error": "Provide todo text to mark complete."}
+                    lines = todo_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+                    needle = text.lower()
+                    for i, ln in enumerate(lines):
+                        if "- [ ]" in ln and needle in ln.lower():
+                            lines[i] = ln.replace("- [ ]", "- [x]", 1)
+                            todo_path.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+                            return {"ok": True, "completed": lines[i].strip()}
+                    return {"ok": False, "error": f"No open todo matching '{text}'."}
+                return {"ok": False, "error": f"Unknown productivity action '{action}'"}
+
+            return await asyncio.to_thread(_prod)
+
+        if name == "search_school_notes":
+            query = str(args.get("query", "")).strip()
+            open_first = bool(args.get("open_first", False))
+            if not query:
+                return {"ok": False, "error": "Provide a search query."}
+
+            def _school() -> dict[str, Any]:
+                school_dir = Path.home() / "OneDrive" / "School"
+                if not school_dir.is_dir():
+                    school_dir = Path.home() / "OneDrive"
+                q_low = query.lower()
+                file_hits: list[str] = []
+                for root_d, dirs, fns in os.walk(school_dir):
+                    dirs[:] = [d for d in dirs if not d.startswith(".")]
+                    for fn in fns:
+                        if q_low in fn.lower():
+                            file_hits.append(os.path.relpath(os.path.join(root_d, fn), school_dir))
+                # Full-text search via existing school-grep cache
+                grep_hits: list[str] = []
+                try:
+                    proc = subprocess.run(
+                        [str(Path.home() / ".local/bin/school-grep"), "--query", query],
+                        text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=8,
+                    )
+                    for ln in (proc.stdout or "").splitlines()[:12]:
+                        clean = re.sub(r"\x1b\[[0-9;]*m", "", ln).strip()
+                        if clean:
+                            grep_hits.append(clean[:180])
+                except Exception:
+                    pass
+
+                best_rel = None
+                if file_hits:
+                    best_rel = file_hits[0]
+                elif grep_hits:
+                    best_rel = grep_hits[0].split(":", 1)[0]
+
+                opened = None
+                if open_first and best_rel:
+                    full_path = str(school_dir / best_rel)
+                    if os.path.exists(full_path):
+                        subprocess.Popen(
+                            [str(Path.home() / ".local/bin/school-find"), "--open", "", full_path],
+                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            start_new_session=True,
+                        )
+                        opened = best_rel
+
+                return {
+                    "ok": bool(file_hits or grep_hits),
+                    "filename_matches": file_hits[:8],
+                    "content_matches": grep_hits[:8],
+                    "opened": opened,
+                }
+
+            return await asyncio.to_thread(_school)
+
+        if name == "manage_window":
+            action = str(args.get("action", "")).lower().strip()
+            ws = int(args.get("workspace") or 0)
+            if action == "close":
+                subprocess.run(["hyprctl", "dispatch", "killactive"], check=True, timeout=5)
+            elif action == "fullscreen":
+                subprocess.run(["hyprctl", "dispatch", "fullscreen", "0"], check=True, timeout=5)
+            elif action == "maximize":
+                subprocess.run(["hyprctl", "dispatch", "fullscreen", "1"], check=True, timeout=5)
+            elif action == "float":
+                subprocess.run(["hyprctl", "dispatch", "togglefloating"], check=True, timeout=5)
+            elif action == "move_to_workspace" and ws > 0:
+                subprocess.run(["hyprctl", "dispatch", "movetoworkspace", str(ws)], check=True, timeout=5)
+            else:
+                return {"ok": False, "error": f"Unknown window action '{action}'"}
+            return {"ok": True, "action": action}
+
         return {"ok": False, "error": f"Unknown tool '{name}'"}
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
+
+
+class AudioDucker:
+    """Ducks all non-Gemini PipeWire playback streams while the assistant is active and restores them on exit."""
+
+    def __init__(self, duck_percent: int = 18) -> None:
+        self.duck_percent = max(0, min(100, int(duck_percent)))
+        self._saved: dict[int, int] = {}
+
+    def _list_inputs(self) -> list[dict[str, Any]]:
+        try:
+            out = subprocess.check_output(["pactl", "--format=json", "list", "sink-inputs"], text=True, timeout=3)
+            data = json.loads(out)
+            return data if isinstance(data, list) else []
+        except Exception:
+            return []
+
+    @staticmethod
+    def _extract_pct(si: dict[str, Any]) -> int:
+        vol = si.get("volume") or {}
+        for ch in vol.values():
+            vp = str((ch or {}).get("value_percent", "")).strip().rstrip("%")
+            if vp.isdigit():
+                return int(vp)
+        return 100
+
+    def duck_all(self) -> None:
+        if self.duck_percent >= 100:
+            return
+        for si in self._list_inputs():
+            idx = si.get("index")
+            if idx is None:
+                continue
+            props = si.get("properties") or {}
+            app_name = str(props.get("application.name") or "")
+            if app_name == "Gemini Voice":
+                continue
+            if idx not in self._saved:
+                orig = self._extract_pct(si)
+                if orig <= self.duck_percent:
+                    continue
+                self._saved[idx] = orig
+                subprocess.run(
+                    ["pactl", "set-sink-input-volume", str(idx), f"{self.duck_percent}%"],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2,
+                )
+
+    def restore(self) -> None:
+        for idx, orig in list(self._saved.items()):
+            try:
+                subprocess.run(
+                    ["pactl", "set-sink-input-volume", str(idx), f"{orig}%"],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2,
+                )
+            except Exception:
+                pass
+        self._saved.clear()
 
 
 class AudioPlayer:
@@ -925,6 +1583,7 @@ async def run_session(args: argparse.Namespace) -> int:
 
     last_err: Exception | None = None
     player = AudioPlayer()
+    ducker = AudioDucker(int(cfg.get("duck_volume_percent", 18)))
     mic_proc: asyncio.subprocess.Process | None = None
 
     try:
@@ -932,6 +1591,7 @@ async def run_session(args: argparse.Namespace) -> int:
             state.update(model=model_id, status="connecting")
             try:
                 async with client.aio.live.connect(model=model_id, config=live_config) as session:
+                    await asyncio.to_thread(ducker.duck_all)
                     await player.start()
                     mic_proc = await asyncio.create_subprocess_exec(
                         "parec",
@@ -945,11 +1605,15 @@ async def run_session(args: argparse.Namespace) -> int:
                         stderr=subprocess.DEVNULL,
                     )
                     echo_guard = bool(cfg.get("echo_guard", True))
+                    idle_timeout = float(cfg.get("idle_timeout_seconds", 30))
+                    last_activity = time.monotonic()
+                    executing_tool = False
                     usage.note_session_start()
                     state.update(status="listening", error="", **usage.snapshot())
                     notify("Gemini Voice", f"Listening ({model_id})", 2200)
 
                     async def mic_loop() -> None:
+                        nonlocal last_activity
                         assert mic_proc is not None and mic_proc.stdout is not None
                         frame_bytes = 3200  # exact 100ms of 16kHz s16le mono
                         while not stop_event.is_set():
@@ -959,9 +1623,36 @@ async def run_session(args: argparse.Namespace) -> int:
                                 break
                             if muted or (echo_guard and player.is_playing):
                                 continue
+                            # Lightweight RMS check to reset 30s silence timer on user speech
+                            samples = array.array("h")
+                            samples.frombytes(data)
+                            if samples:
+                                rms = math.sqrt(sum(s * s for s in samples) / len(samples))
+                                if rms > 500.0:
+                                    last_activity = time.monotonic()
                             await session.send_realtime_input(
                                 audio=types.Blob(data=data, mime_type="audio/pcm;rate=16000")
                             )
+
+                    async def idle_and_duck_loop() -> None:
+                        nonlocal last_activity
+                        tick = 0
+                        while not stop_event.is_set():
+                            try:
+                                await asyncio.wait_for(stop_event.wait(), timeout=1.0)
+                                break
+                            except asyncio.TimeoutError:
+                                pass
+                            tick += 1
+                            if tick % 2 == 0:
+                                await asyncio.to_thread(ducker.duck_all)
+                            if player.is_playing or executing_tool:
+                                last_activity = time.monotonic()
+                                continue
+                            if idle_timeout > 0 and (time.monotonic() - last_activity) >= idle_timeout:
+                                notify("Gemini Voice", f"Stopped after {int(idle_timeout)}s of silence", 2200)
+                                stop_event.set()
+                                break
 
                     async def screen_loop() -> None:
                         interval = max(0.5, 1.0 / float(cfg.get("screen_fps", 0.5)))
@@ -980,6 +1671,7 @@ async def run_session(args: argparse.Namespace) -> int:
                                 pass
 
                     async def recv_loop() -> None:
+                        nonlocal last_activity, executing_tool
                         user_buf: list[str] = []
                         asst_buf: list[str] = []
                         while not stop_event.is_set():
@@ -995,47 +1687,59 @@ async def run_session(args: argparse.Namespace) -> int:
                                 sc = response.server_content
                                 if sc is not None:
                                     if getattr(sc, "interrupted", False):
+                                        last_activity = time.monotonic()
                                         await player.interrupt()
                                         asst_buf.clear()
                                         state.update(status="listening")
 
                                     in_tr = getattr(sc, "input_transcription", None)
                                     if in_tr and getattr(in_tr, "text", None):
+                                        last_activity = time.monotonic()
                                         user_buf.append(in_tr.text)
                                         state.update(force=False, last_user="".join(user_buf).strip()[-240:])
 
                                     out_tr = getattr(sc, "output_transcription", None)
                                     if out_tr and getattr(out_tr, "text", None):
+                                        last_activity = time.monotonic()
                                         asst_buf.append(out_tr.text)
                                         state.update(force=False, last_assistant="".join(asst_buf).strip()[-320:])
 
                                     if sc.model_turn and sc.model_turn.parts:
                                         for part in sc.model_turn.parts:
                                             if part.inline_data and part.inline_data.data:
+                                                last_activity = time.monotonic()
                                                 if state.data.get("status") != "speaking":
                                                     state.update(status="speaking")
                                                 await player.enqueue(part.inline_data.data)
 
                                     if getattr(sc, "turn_complete", False):
+                                        last_activity = time.monotonic()
                                         user_buf.clear()
                                         asst_buf.clear()
                                         state.update(status="listening")
 
                                 if response.tool_call and response.tool_call.function_calls:
-                                    fn_responses = []
-                                    for fc in response.tool_call.function_calls:
-                                        res = await execute_tool(fc.name, dict(fc.args or {}), session, state)
-                                        fn_responses.append(
-                                            types.FunctionResponse(
-                                                name=fc.name,
-                                                id=fc.id,
-                                                response={"result": res},
+                                    executing_tool = True
+                                    last_activity = time.monotonic()
+                                    try:
+                                        fn_responses = []
+                                        for fc in response.tool_call.function_calls:
+                                            res = await execute_tool(fc.name, dict(fc.args or {}), session, state)
+                                            fn_responses.append(
+                                                types.FunctionResponse(
+                                                    name=fc.name,
+                                                    id=fc.id,
+                                                    response={"result": res},
+                                                )
                                             )
-                                        )
-                                    await session.send_tool_response(function_responses=fn_responses)
+                                        await session.send_tool_response(function_responses=fn_responses)
+                                    finally:
+                                        executing_tool = False
+                                        last_activity = time.monotonic()
 
                     tasks = [
                         asyncio.create_task(mic_loop()),
+                        asyncio.create_task(idle_and_duck_loop()),
                         asyncio.create_task(screen_loop()),
                         asyncio.create_task(recv_loop()),
                         asyncio.create_task(stop_event.wait()),
@@ -1079,6 +1783,7 @@ async def run_session(args: argparse.Namespace) -> int:
                 except Exception:
                     pass
         await player.close()
+        ducker.restore()
         try:
             PID_FILE.unlink(missing_ok=True)
         except OSError:
