@@ -171,6 +171,17 @@ def open_in_nuvio_ws6(meta_type: str, meta_id: str, label: str) -> None:
 
 
 def main() -> int:
+    if len(sys.argv) >= 3 and sys.argv[1] == "--query":
+        query = " ".join(sys.argv[2:]).strip()
+        results = search_cinemeta(query)
+        if not results:
+            print(json.dumps({"ok": False, "error": f"No matches found for '{query}'"}))
+            return 1
+        mtype, mid, label = results[0]
+        open_in_nuvio_ws6(mtype, mid, label)
+        print(json.dumps({"ok": True, "type": mtype, "id": mid, "label": label}))
+        return 0
+
     rows = [("__search__", "", "󰍉 Search any movie or show...")] + load_local_items()
     lines = "\n".join(f"{t}\t{mid}\t{lbl}" for t, mid, lbl in rows)
 

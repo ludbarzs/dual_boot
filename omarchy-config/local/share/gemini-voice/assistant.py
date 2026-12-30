@@ -52,7 +52,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "(volume up/down with repeat count, mute, pause/play, navigation, home/back/source, "
         "power on/off, art mode, rotate, cast screen to TV, status), and you can search and "
         "instantly play any movie or TV show on their Samsung TV's Nuvio app using "
-        "play_on_tv_nuvio(query). "
+        "play_on_tv_nuvio(query), or open any movie or TV show on their laptop's Nuvio "
+        "Desktop app (Workspace 6) using play_on_laptop_nuvio(query). "
         "You can also control YouTube Music, Brainrot mode, Study mode, and ring their phone via "
         "control_personal_actions, see their screen via see_screen, and control Hyprland/shell "
         "commands via your other tools. Always execute requested TV or desktop actions immediately "
@@ -229,6 +230,24 @@ def build_tools(enable_google_search: bool) -> list[types.Tool]:
                     },
                 },
                 "required": ["text"],
+            },
+        ),
+        types.FunctionDeclaration(
+            name="play_on_laptop_nuvio",
+            description=(
+                "Search for a movie or TV show and immediately open it in the Nuvio Desktop app "
+                "on the user's laptop (Workspace 6). Use this whenever the user asks to play or "
+                "open a show/movie on their laptop or computer (not the TV)."
+            ),
+            parameters={
+                "type": "OBJECT",
+                "properties": {
+                    "query": {
+                        "type": "STRING",
+                        "description": "Title of the movie or TV show to open on the laptop.",
+                    }
+                },
+                "required": ["query"],
             },
         ),
         types.FunctionDeclaration(
@@ -424,6 +443,22 @@ async def execute_tool(name: str, args: dict[str, Any], session: Any, state: Sta
             p = subprocess.Popen(["wl-copy"], stdin=subprocess.PIPE)
             p.communicate(text.encode("utf-8"), timeout=5)
             return {"ok": True, "mode": "copy"}
+
+        if name == "play_on_laptop_nuvio":
+            query = str(args.get("query", "")).strip()
+            if not query:
+                return {"ok": False, "error": "Provide a movie or show title."}
+            proc = await asyncio.create_subprocess_exec(
+                str(Path.home() / ".local/bin/nuvio-quick"), "--query", query,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            out_b, err_b = await asyncio.wait_for(proc.communicate(), timeout=12.0)
+            out = out_b.decode("utf-8", errors="replace").strip()
+            try:
+                return json.loads(out) if out else {"ok": proc.returncode == 0}
+            except Exception:
+                return {"ok": proc.returncode == 0, "stdout": out[:500], "stderr": err_b.decode("utf-8", errors="replace").strip()[:300]}
 
         if name == "play_on_tv_nuvio":
             query = str(args.get("query", "")).strip()
