@@ -322,11 +322,40 @@ BarWidget {
             }
           }
 
+          // Interrupt / Skip button (silences speaking or cancels failing tool/turn)
+          Rectangle {
+            visible: root.voiceStatus === "speaking" || root.voiceStatus === "thinking" || root.voiceStatus === "connecting"
+            anchors.verticalCenter: parent.verticalCenter
+            width: Style.space(32)
+            height: Style.space(32)
+            radius: width / 2
+            color: interruptHover.containsMouse
+              ? Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.35)
+              : Qt.rgba(Commons.Color.accent.r, Commons.Color.accent.g, Commons.Color.accent.b, 0.18)
+
+            Text {
+              anchors.centerIn: parent
+              textFormat: Text.PlainText
+              text: "󰖁"
+              color: Commons.Color.accent
+              font.family: Style.font.family
+              font.pixelSize: Style.font.body
+            }
+
+            MouseArea {
+              id: interruptHover
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: Quickshell.execDetached([root.cliBin, "interrupt"])
+            }
+          }
+
           // Quick Mute button
           Rectangle {
             anchors.verticalCenter: parent.verticalCenter
-            width: Style.space(28)
-            height: Style.space(28)
+            width: Style.space(32)
+            height: Style.space(32)
             radius: width / 2
             color: muteHover.containsMouse
               ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.16)
@@ -353,8 +382,8 @@ BarWidget {
           // Quick Stop button
           Rectangle {
             anchors.verticalCenter: parent.verticalCenter
-            width: Style.space(28)
-            height: Style.space(28)
+            width: Style.space(32)
+            height: Style.space(32)
             radius: width / 2
             color: stopHover.containsMouse
               ? Qt.rgba(Commons.Color.bar.active.r, Commons.Color.bar.active.g, Commons.Color.bar.active.b, 0.35)

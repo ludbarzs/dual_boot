@@ -1657,6 +1657,11 @@ async def run_groq_session(args: argparse.Namespace, cfg: dict[str, Any]) -> int
 
     def _on_stop() -> None:
         stop_event.set()
+        loop.create_task(player.interrupt())
+
+    def _on_interrupt() -> None:
+        loop.create_task(player.interrupt())
+        state.update(status="listening")
 
     def _on_toggle_screen() -> None:
         nonlocal screen_share
@@ -1672,6 +1677,7 @@ async def run_groq_session(args: argparse.Namespace, cfg: dict[str, Any]) -> int
 
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, _on_stop)
+    loop.add_signal_handler(signal.SIGHUP, _on_interrupt)
     loop.add_signal_handler(signal.SIGUSR1, _on_toggle_screen)
     loop.add_signal_handler(signal.SIGUSR2, _on_toggle_mute)
 
@@ -1727,6 +1733,15 @@ async def run_groq_session(args: argparse.Namespace, cfg: dict[str, Any]) -> int
         notify("Gemini Voice (Groq)", f"Listening ({llm_model})", 2200)
 
         utterance_q: asyncio.Queue[bytes] = asyncio.Queue()
+        active_turn_task: asyncio.Task[None] | None = None
+
+        def _interrupt_turn() -> None:
+            loop.create_task(player.interrupt())
+            if active_turn_task is not None and not active_turn_task.done():
+                active_turn_task.cancel()
+            state.update(status="listening")
+
+        loop.add_signal_handler(signal.SIGHUP, _interrupt_turn)
 
         async def mic_vad_loop() -> None:
             nonlocal last_activity
@@ -1988,12 +2003,19 @@ async def run_groq_session(args: argparse.Namespace, cfg: dict[str, Any]) -> int
                 last_activity = time.monotonic()
 
         async def turn_worker() -> None:
+            nonlocal active_turn_task
             while not stop_event.is_set():
                 try:
                     pcm = await asyncio.wait_for(utterance_q.get(), timeout=0.5)
                 except asyncio.TimeoutError:
                     continue
-                await handle_turn(pcm)
+                active_turn_task = asyncio.create_task(handle_turn(pcm))
+                try:
+                    await active_turn_task
+                except asyncio.CancelledError:
+                    pass
+                finally:
+                    active_turn_task = None
 
         tasks = [
             asyncio.create_task(mic_vad_loop()),
@@ -2074,6 +2096,11 @@ async def run_session(args: argparse.Namespace) -> int:
 
     def _on_stop() -> None:
         stop_event.set()
+        loop.create_task(player.interrupt())
+
+    def _on_interrupt() -> None:
+        loop.create_task(player.interrupt())
+        state.update(status="listening")
 
     def _on_toggle_screen() -> None:
         nonlocal screen_share
@@ -2089,6 +2116,7 @@ async def run_session(args: argparse.Namespace) -> int:
 
     for sig in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(sig, _on_stop)
+    loop.add_signal_handler(signal.SIGHUP, _on_interrupt)
     loop.add_signal_handler(signal.SIGUSR1, _on_toggle_screen)
     loop.add_signal_handler(signal.SIGUSR2, _on_toggle_mute)
 
