@@ -61,7 +61,10 @@ def launch_on_tv(video_id: str, title: str = "") -> tuple[bool, str]:
     req = urllib.request.Request(
         url,
         data=data,
-        headers={"Content-Type": "text/plain; charset=utf-8"},
+        headers={
+            "Content-Type": "text/plain; charset=utf-8",
+            "Origin": "https://www.youtube.com",
+        },
         method="POST",
     )
     try:
