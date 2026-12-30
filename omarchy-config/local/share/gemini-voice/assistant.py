@@ -1798,6 +1798,10 @@ async def run_session(args: argparse.Namespace) -> int:
                     if stop_event.is_set():
                         break
                     err_s = str(exc).lower()
+                    if err_s.startswith("1000 ") or "received 1000" in err_s:
+                        # Server closed WebSocket cleanly (e.g. session lifetime); exit cleanly without error popup
+                        last_err = None
+                        break
                     if any(k in err_s for k in ("quota", "exceeded", "429", "resource_exhausted", "1011", "api key", "permission")):
                         switched_to_next_key = True
                         break
