@@ -24,5 +24,6 @@
   "screenOffBtn": "Screen: OFF",
   "muteBtn": "Mute",
   "unmuteBtn": "Unmute",
+  "usageLine": "Today: %1%% used (~%2 min left)",
   "hint": "Super+Alt+V to toggle · Super+Alt+Shift+V for screen share"
 }

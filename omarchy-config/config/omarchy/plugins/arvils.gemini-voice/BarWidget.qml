@@ -19,6 +19,10 @@ BarWidget {
   property string lastAssistant: ""
   property string lastTool: ""
   property string lastError: ""
+  property int usagePct: 0
+  property int usageTokens: 0
+  property int usageBudget: 250000
+  property int usageMinsLeft: 125
   property bool popupOpen: false
 
   readonly property string homeDir: Quickshell.env("HOME") || ""
@@ -46,6 +50,10 @@ BarWidget {
       root.lastAssistant = plainText(data.last_assistant, 260)
       root.lastTool = plainText(data.last_tool, 60)
       root.lastError = plainText(data.error, 200)
+      root.usagePct = Math.max(0, Math.min(100, parseInt(data.usage_pct, 10) || 0))
+      root.usageTokens = Math.max(0, parseInt(data.usage_tokens, 10) || 0)
+      root.usageBudget = Math.max(1000, parseInt(data.usage_budget, 10) || 250000)
+      root.usageMinsLeft = Math.max(0, parseInt(data.usage_mins_left, 10) || 0)
     } catch (e) {
       root.voiceRunning = false
       root.voiceStatus = "idle"
@@ -217,6 +225,31 @@ BarWidget {
         color: Commons.Color.bar.active
         font.family: Style.font.family
         font.pixelSize: Style.font.bodySmall
+      }
+
+      Text {
+        width: parent.width
+        wrapMode: Text.WordWrap
+        textFormat: Text.PlainText
+        text: strings.t("usageLine").arg(Commons.I18n.formatNumber(root.usagePct)).arg(Commons.I18n.formatNumber(root.usageMinsLeft))
+        color: root.usagePct >= 90 ? Commons.Color.bar.active : Commons.Color.popups.text
+        opacity: 0.85
+        font.family: Style.font.family
+        font.pixelSize: Style.font.bodySmall
+      }
+
+      Rectangle {
+        width: parent.width
+        height: Style.space(4)
+        radius: Style.space(2)
+        color: Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.16)
+
+        Rectangle {
+          width: Math.max(0, Math.min(parent.width, parent.width * (root.usagePct / 100.0)))
+          height: parent.height
+          radius: parent.radius
+          color: root.usagePct >= 70 ? Commons.Color.bar.active : Commons.Color.accent
+        }
       }
 
       Text {

@@ -29,6 +29,7 @@ CONFIG_DIR = Path.home() / ".config" / "gemini-voice"
 CONFIG_FILE = CONFIG_DIR / "config.json"
 STATE_DIR = Path.home() / ".local" / "state" / "gemini-voice"
 STATE_FILE = STATE_DIR / "state.json"
+USAGE_FILE = STATE_DIR / "usage.json"
 PID_FILE = STATE_DIR / "pid"
 LOG_FILE = STATE_DIR / "assistant.log"
 
@@ -41,6 +42,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     ],
     "voice": "Kore",
     "echo_guard": True,
+    "daily_token_budget": 250000,
     "screen_share_on_start": False,
     "screen_fps": 0.5,
     "enable_google_search": True,
@@ -92,10 +94,128 @@ def notify(title: str, body: str, timeout_ms: int = 3500) -> None:
         pass
 
 
+class UsageTracker:
+    """Tracks daily Gemini Live token & time usage (resets midnight Pacific, UTC-8) with 70%/90% alerts."""
+
+    def __init__(self, budget: int) -> None:
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        self.budget = max(10000, int(budget or 250000))
+        self.session_reported_tokens = 0
+        self.data = self._load()
+
+    @staticmethod
+    def _today_pt() -> str:
+        # Google AI Studio resets daily free-tier quotas at midnight UTC-8
+        return time.strftime("%Y-%m-%d", time.gmtime(time.time() - 8 * 3600))
+
+    def _load(self) -> dict[str, Any]:
+        today = self._today_pt()
+        if USAGE_FILE.exists():
+            try:
+                d = json.loads(USAGE_FILE.read_text())
+                if d.get("day") == today:
+                    return d
+            except Exception:
+                pass
+        d = {
+            "day": today,
+            "tokens": 0,
+            "sessions": 0,
+            "notified_70": False,
+            "notified_90": False,
+        }
+        self._save(d)
+        return d
+
+    def _save(self, d: dict[str, Any]) -> None:
+        try:
+            USAGE_FILE.write_text(json.dumps(d, indent=2) + "\n")
+        except OSError:
+            pass
+
+    def _ensure_today(self) -> None:
+        today = self._today_pt()
+        if self.data.get("day") != today:
+            self.data = {
+                "day": today,
+                "tokens": 0,
+                "sessions": 0,
+                "notified_70": False,
+                "notified_90": False,
+            }
+            self.session_reported_tokens = 0
+
+    def note_session_start(self) -> None:
+        self._ensure_today()
+        self.session_reported_tokens = 0
+        self.data["sessions"] = int(self.data.get("sessions", 0)) + 1
+        self._save(self.data)
+
+    def add_session_cumulative(self, total_session_tokens: int) -> None:
+        self._ensure_today()
+        if total_session_tokens > self.session_reported_tokens:
+            delta = total_session_tokens - self.session_reported_tokens
+            self.session_reported_tokens = total_session_tokens
+            self.data["tokens"] = int(self.data.get("tokens", 0)) + delta
+            self._check_thresholds()
+            self._save(self.data)
+
+    def add_fallback_tokens(self, delta: int) -> None:
+        self._ensure_today()
+        if delta > 0:
+            self.data["tokens"] = int(self.data.get("tokens", 0)) + delta
+            self._check_thresholds()
+            self._save(self.data)
+
+    def _check_thresholds(self) -> None:
+        pct = self.pct()
+        tok_k = self.data["tokens"] / 1000.0
+        bud_k = self.budget / 1000.0
+        if pct >= 90 and not self.data.get("notified_90"):
+            self.data["notified_90"] = True
+            self.data["notified_70"] = True
+            notify(
+                "Gemini Voice — 90% Daily Limit",
+                f"Used ~{tok_k:.1f}k / {bud_k:.0f}k tokens today (~{self.mins_left()} min left).",
+                6000,
+            )
+        elif pct >= 70 and not self.data.get("notified_70"):
+            self.data["notified_70"] = True
+            notify(
+                "Gemini Voice — 70% Daily Limit",
+                f"Used ~{tok_k:.1f}k / {bud_k:.0f}k tokens today (~{self.mins_left()} min left).",
+                5000,
+            )
+
+    def pct(self) -> int:
+        self._ensure_today()
+        return min(100, int(round((int(self.data.get("tokens", 0)) * 100.0) / self.budget)))
+
+    def mins_left(self) -> int:
+        rem = max(0, self.budget - int(self.data.get("tokens", 0)))
+        # ~2000 tokens/min for typical bidirectional audio
+        return int(round(rem / 2000.0))
+
+    def snapshot(self) -> dict[str, Any]:
+        self._ensure_today()
+        return {
+            "usage_tokens": int(self.data.get("tokens", 0)),
+            "usage_budget": self.budget,
+            "usage_pct": self.pct(),
+            "usage_mins_left": self.mins_left(),
+        }
+
+
 class StateTracker:
-    def __init__(self) -> None:
+    def __init__(self, usage: UsageTracker | None = None) -> None:
         STATE_DIR.mkdir(parents=True, exist_ok=True)
         self._last_flush = 0.0
+        snap = usage.snapshot() if usage else {
+            "usage_tokens": 0,
+            "usage_budget": 250000,
+            "usage_pct": 0,
+            "usage_mins_left": 125,
+        }
         self.data: dict[str, Any] = {
             "running": False,
             "status": "idle",
@@ -107,6 +227,7 @@ class StateTracker:
             "last_assistant": "",
             "last_tool": "",
             "error": "",
+            **snap,
             "updated_at": time.time(),
         }
         self._flush(force=True)
@@ -730,7 +851,8 @@ async def run_session(args: argparse.Namespace) -> int:
         or cfg.get("api_key", "")
     ).strip()
 
-    state = StateTracker()
+    usage = UsageTracker(int(cfg.get("daily_token_budget", 250000)))
+    state = StateTracker(usage)
 
     if not api_key:
         msg = "No GEMINI_API_KEY set. Run 'gemini-voice set-key' or add it to ~/.config/gemini-voice/config.json."
@@ -823,7 +945,8 @@ async def run_session(args: argparse.Namespace) -> int:
                         stderr=subprocess.DEVNULL,
                     )
                     echo_guard = bool(cfg.get("echo_guard", True))
-                    state.update(status="listening", error="")
+                    usage.note_session_start()
+                    state.update(status="listening", error="", **usage.snapshot())
                     notify("Gemini Voice", f"Listening ({model_id})", 2200)
 
                     async def mic_loop() -> None:
@@ -863,6 +986,12 @@ async def run_session(args: argparse.Namespace) -> int:
                             async for response in session.receive():
                                 if stop_event.is_set():
                                     break
+                                um = getattr(response, "usage_metadata", None)
+                                if um is not None:
+                                    tot = getattr(um, "total_token_count", None)
+                                    if isinstance(tot, int) and tot > 0:
+                                        usage.add_session_cumulative(tot)
+                                        state.update(force=False, **usage.snapshot())
                                 sc = response.server_content
                                 if sc is not None:
                                     if getattr(sc, "interrupted", False):
@@ -955,7 +1084,7 @@ async def run_session(args: argparse.Namespace) -> int:
         except OSError:
             pass
         if state.data.get("status") != "error":
-            state.update(running=False, status="idle", screen_share=False, muted=False)
+            state.update(running=False, status="idle", screen_share=False, muted=False, **usage.snapshot())
 
 
 def main() -> int:
