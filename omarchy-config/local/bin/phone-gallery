@@ -14,6 +14,15 @@ if [[ -z "$device_id" ]]; then
   exit 1
 fi
 
+# Recover from stale FUSE/sshfs mounts (e.g. after phone sleeps or switches networks)
+stale_mp="/run/user/$(id -u)/${device_id}"
+if mountpoint -q "$stale_mp" 2>/dev/null || ! ls "$stale_mp" >/dev/null 2>&1; then
+  busctl --user call org.kde.kdeconnect "/modules/kdeconnect/devices/${device_id}/sftp" \
+    org.kde.kdeconnect.device.sftp unmount >/dev/null 2>&1 || true
+  fusermount3 -uz "$stale_mp" >/dev/null 2>&1 || true
+  sleep 0.25
+fi
+
 # Trigger SFTP mount via KDE Connect D-Bus interface (busctl)
 busctl --user call org.kde.kdeconnect "/modules/kdeconnect/devices/${device_id}/sftp" \
   org.kde.kdeconnect.device.sftp mountAndWait >/dev/null 2>&1 || true
