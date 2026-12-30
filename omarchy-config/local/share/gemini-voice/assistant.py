@@ -72,7 +72,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "or reading raw URLs aloud. "
         "You have direct tools for: "
         "1) Music & Video: play_youtube_music (search & play/queue on YouTube Music), "
-        "youtube_search_or_play (search or play YouTube videos in Firefox), "
+        "youtube_search_or_play (search or play YouTube videos in Firefox OR on the Samsung TV), "
         "play_on_tv_nuvio / play_on_laptop_nuvio / get_nuvio_continue_watching, "
         "and control_samsung_tv (remote keys, volume, power, art mode, cast). "
         "2) Audio & Bluetooth: set_volume, control_audio_output (switch speakers/headphones/Bluetooth), "
@@ -532,19 +532,19 @@ def build_tools(enable_google_search: bool) -> list[types.Tool]:
         types.FunctionDeclaration(
             name="youtube_search_or_play",
             description=(
-                "Search YouTube and either immediately play the top matching video in Firefox "
-                "(Workspace 1), open the YouTube search results page, or list the top 5 matching videos."
+                "Search YouTube and play the top matching video in Firefox (Workspace 1) OR on the "
+                "Samsung TV (YouTube / TizenTube), open the YouTube search results page, or list top 5 results."
             ),
             parameters={
                 "type": "OBJECT",
                 "properties": {
                     "query": {
                         "type": "STRING",
-                        "description": "Video topic, title, or channel to search for.",
+                        "description": "Video topic, title, channel, or YouTube URL to search/play.",
                     },
                     "mode": {
                         "type": "STRING",
-                        "description": "One of: 'play' (default, opens top video), 'search' (opens search page), 'list' (returns top 5 titles without opening).",
+                        "description": "One of: 'play' (default, opens top video on laptop Firefox), 'play_tv' (plays on Samsung TV YouTube/TizenTube), 'search' (opens search page), 'list' (returns top 5 titles without opening).",
                     },
                 },
                 "required": ["query"],
@@ -1014,6 +1014,19 @@ async def execute_tool(name: str, args: dict[str, Any], session: Any, state: Sta
             mode = str(args.get("mode", "play") or "play").lower().strip()
             if not query:
                 return {"ok": False, "error": "Provide a YouTube search query."}
+
+            if mode == "play_tv":
+                proc = await asyncio.create_subprocess_exec(
+                    str(Path.home() / ".local/bin/tv-yt"), "--query", query,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                out_b, err_b = await asyncio.wait_for(proc.communicate(), timeout=15.0)
+                out = out_b.decode("utf-8", errors="replace").strip()
+                try:
+                    return json.loads(out) if out else {"ok": proc.returncode == 0}
+                except Exception:
+                    return {"ok": proc.returncode == 0, "stdout": out[:400], "stderr": err_b.decode("utf-8", errors="replace").strip()[:300]}
 
             def _yt_action() -> dict[str, Any]:
                 search_url = f"https://www.youtube.com/results?search_query={urllib.parse.quote_plus(query)}"

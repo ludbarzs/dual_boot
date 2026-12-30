@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""
+Search YouTube and play any video directly on the Samsung TV (YouTube / TizenTube)
+via DIAL (http://<tv_ip>:8080/ws/apps/YouTube).
+"""
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+TV_CONFIG = Path.home() / ".local/state/omarchy-frame/config.json"
+DEFAULT_TV_IP = "192.168.8.109"
+
+
+def get_tv_ip() -> str:
+    if TV_CONFIG.is_file():
+        try:
+            ip = json.loads(TV_CONFIG.read_text()).get("ip", "").strip()
+            if ip:
+                return ip
+        except Exception:
+            pass
+    return DEFAULT_TV_IP
+
+
+def notify(title: str, body: str = "") -> None:
+    subprocess.run(
+        ["omarchy-notification-send", "-t", "3500", title, body],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def fmt_dur(sec) -> str:
+    if not isinstance(sec, (int, float)) or sec <= 0:
+        return ""
+    sec = int(sec)
+    h, rem = divmod(sec, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+def extract_video_id(text: str) -> str | None:
+    s = text.strip()
+    if re.fullmatch(r"[A-Za-z0-9_-]{11}", s):
+        return s
+    m = re.search(r"(?:v=|youtu\.be/|/shorts/|/live/)([A-Za-z0-9_-]{11})", s)
+    return m.group(1) if m else None
+
+
+def launch_on_tv(video_id: str, title: str = "") -> tuple[bool, str]:
+    tv_ip = get_tv_ip()
+    url = f"http://{tv_ip}:8080/ws/apps/YouTube"
+    data = f"v={video_id}".encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=data,
+        headers={"Content-Type": "text/plain; charset=utf-8"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            ok = 200 <= resp.status < 300
+            return ok, f"HTTP {resp.status}"
+    except Exception as exc:
+        return False, str(exc)
+
+
+def search_yt(query: str, count: int = 12) -> list[dict]:
+    proc = subprocess.run(
+        [
+            "yt-dlp",
+            "--flat-playlist",
+            "--dump-json",
+            "--no-warnings",
+            f"ytsearch{count}:{query}",
+        ],
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        timeout=12,
+    )
+    items = []
+    for line in (proc.stdout or "").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        vid = item.get("id")
+        title = (item.get("title") or "").strip()
+        if not vid or not title:
+            continue
+        channel = (item.get("channel") or item.get("uploader") or "").strip()
+        dur = fmt_dur(item.get("duration"))
+        meta = " · ".join(x for x in (channel, dur) if x)
+        items.append({
+            "id": vid,
+            "title": title,
+            "channel": channel,
+            "label": f"{title}  —  {meta}" if meta else title,
+        })
+    return items
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Play YouTube video on Samsung TV")
+    parser.add_argument("--query", "-q", default="", help="Search query or YouTube URL/ID to play immediately")
+    parser.add_argument("target", nargs="?", default="", help="Optional YouTube URL or video ID")
+    args = parser.parse_args()
+
+    q = (args.query or args.target or "").strip()
+    if q:
+        vid = extract_video_id(q)
+        title = q
+        if not vid:
+            items = search_yt(q, count=1)
+            if not items:
+                out = {"ok": False, "error": f"No YouTube videos found for '{q}'."}
+                print(json.dumps(out))
+                return 1
+            vid = items[0]["id"]
+            title = items[0]["title"]
+        ok, info = launch_on_tv(vid, title)
+        if ok:
+            notify("Playing YouTube on TV", title[:70])
+            print(json.dumps({"ok": True, "video_id": vid, "title": title, "info": info}))
+            return 0
+        notify("TV YouTube Failed", info)
+        print(json.dumps({"ok": False, "video_id": vid, "error": info}))
+        return 1
+
+    # Interactive mode (Super + Z -> Y)
+    p = subprocess.run(
+        ["gum", "input", "--prompt", "󰗃 Play YouTube on TV: ", "--placeholder", "Video, URL, or topic..."],
+        text=True,
+        stdout=subprocess.PIPE,
+    )
+    query = (p.stdout or "").strip()
+    if p.returncode != 0 or not query:
+        return 0
+
+    direct_vid = extract_video_id(query)
+    if direct_vid:
+        ok, info = launch_on_tv(direct_vid, query)
+        notify("Playing YouTube on TV" if ok else "TV YouTube Failed", query[:70] if ok else info)
+        return 0 if ok else 1
+
+    print(f"Searching YouTube for \"{query}\"...")
+    items = search_yt(query, count=12)
+    if not items:
+        notify("TV YouTube", f"No videos found for \"{query}\".")
+        return 1
+
+    lines = "\n".join(f"{it['id']}\t{it['label']}" for it in items)
+    fzf = subprocess.run(
+        [
+            "fzf",
+            "--delimiter=\t",
+            "--with-nth=2..",
+            "--header=Enter: Play on Samsung TV  ·  Esc: Cancel",
+            "--prompt=󰗃 TV ",
+            "--height=100%",
+            "--reverse",
+            "--no-sort",
+        ],
+        input=lines,
+        text=True,
+        stdout=subprocess.PIPE,
+    )
+    if fzf.returncode != 0 or not fzf.stdout.strip():
+        return 0
+
+    sel = fzf.stdout.splitlines()[0]
+    if "\t" not in sel:
+        return 0
+    vid, label = sel.split("\t", 1)
+    ok, info = launch_on_tv(vid, label)
+    notify("Playing YouTube on TV" if ok else "TV YouTube Failed", label[:70] if ok else info)
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

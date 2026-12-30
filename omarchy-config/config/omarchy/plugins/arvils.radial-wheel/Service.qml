@@ -32,6 +32,7 @@ Scope {
     "T": ["foot", "--app-id=TUI.float", "-e", "/home/arvils/.local/bin/tv-play"],
     "N": ["/home/arvils/.local/bin/tv-nuvio", "--remote"],
     "y": ["foot", "--app-id=TUI.float", "-e", "/home/arvils/.local/bin/yt-search"],
+    "Y": ["foot", "--app-id=TUI.float", "-e", "/home/arvils/.local/bin/tv-yt"],
     "u": ["/home/arvils/.local/bin/phone-push-url"],
     "v": ["/home/arvils/.local/bin/phone-clipboard"],
     "V": ["foot", "--app-id=TUI.float", "-e", "/home/arvils/.local/bin/phone-send"],
