@@ -240,12 +240,26 @@ def main() -> int:
         return 0
 
     if args.query:
-        results = search_cinemeta(args.query, args.media_type)
-        if not results:
-            print(json.dumps({"ok": False, "error": f"No results for '{args.query}'"}))
-            return 1
-        mtype, mid, label = results[0]
-        res = send_to_tv(mtype, mid, label, auto_play=not args.no_autoplay)
+        # 1. Check Nuvio Continue Watching & Library first via nuvio-quick
+        match = None
+        try:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("nuvio_quick", str(pathlib.Path.home() / ".local/bin/nuvio-quick"))
+            if spec and spec.loader:
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                match = mod.resolve_query(args.query, args.media_type)
+        except Exception:
+            match = None
+        if not match:
+            results = search_cinemeta(args.query, args.media_type)
+            if not results:
+                print(json.dumps({"ok": False, "error": f"No results for '{args.query}'"}))
+                return 1
+            q = args.query.strip().lower()
+            match = next((r for r in results if r[2].split("  —  ", 1)[0].strip().lower() == q), results[0])
+        mtype, mid, label = match
+        res = send_to_tv(mtype, mid, label.lstrip("▶★ "), auto_play=not args.no_autoplay)
         print(json.dumps(res))
         return 0
 

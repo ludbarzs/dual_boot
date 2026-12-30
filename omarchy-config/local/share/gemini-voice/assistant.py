@@ -52,8 +52,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "(volume up/down with repeat count, mute, pause/play, navigation, home/back/source, "
         "power on/off, art mode, rotate, cast screen to TV, status), and you can search and "
         "instantly play any movie or TV show on their Samsung TV's Nuvio app using "
-        "play_on_tv_nuvio(query), or open any movie or TV show on their laptop's Nuvio "
-        "Desktop app (Workspace 6) using play_on_laptop_nuvio(query). "
+        "play_on_tv_nuvio(query), open any movie or TV show on their laptop's Nuvio "
+        "Desktop app (Workspace 6) using play_on_laptop_nuvio(query), or check their "
+        "Nuvio Continue Watching / Library list using get_nuvio_continue_watching(). "
         "You can also control YouTube Music, Brainrot mode, Study mode, and ring their phone via "
         "control_personal_actions, see their screen via see_screen, and control Hyprland/shell "
         "commands via your other tools. Always execute requested TV or desktop actions immediately "
@@ -233,11 +234,24 @@ def build_tools(enable_google_search: bool) -> list[types.Tool]:
             },
         ),
         types.FunctionDeclaration(
+            name="get_nuvio_continue_watching",
+            description=(
+                "List the user's Nuvio Continue Watching and saved Library movies/shows (with "
+                "season/episode progress and IDs). Call this if the user asks what they were "
+                "watching or wants to resume a show."
+            ),
+            parameters={
+                "type": "OBJECT",
+                "properties": {},
+            },
+        ),
+        types.FunctionDeclaration(
             name="play_on_laptop_nuvio",
             description=(
-                "Search for a movie or TV show and immediately open it in the Nuvio Desktop app "
-                "on the user's laptop (Workspace 6). Use this whenever the user asks to play or "
-                "open a show/movie on their laptop or computer (not the TV)."
+                "Search for a movie or TV show (checking the user's Nuvio Continue Watching "
+                "and Library first) and immediately open it in the Nuvio Desktop app on the "
+                "user's laptop (Workspace 6). Use this whenever the user asks to play or open "
+                "a show/movie on their laptop or computer (not the TV)."
             ),
             parameters={
                 "type": "OBJECT",
@@ -245,7 +259,11 @@ def build_tools(enable_google_search: bool) -> list[types.Tool]:
                     "query": {
                         "type": "STRING",
                         "description": "Title of the movie or TV show to open on the laptop.",
-                    }
+                    },
+                    "media_type": {
+                        "type": "STRING",
+                        "description": "Optional: 'series' or 'movie'. Pass this when you know whether it's a TV show or movie.",
+                    },
                 },
                 "required": ["query"],
             },
@@ -444,12 +462,30 @@ async def execute_tool(name: str, args: dict[str, Any], session: Any, state: Sta
             p.communicate(text.encode("utf-8"), timeout=5)
             return {"ok": True, "mode": "copy"}
 
+        if name == "get_nuvio_continue_watching":
+            proc = await asyncio.create_subprocess_exec(
+                str(Path.home() / ".local/bin/nuvio-quick"), "--list-local",
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            out_b, _ = await asyncio.wait_for(proc.communicate(), timeout=5.0)
+            out = out_b.decode("utf-8", errors="replace").strip()
+            try:
+                return json.loads(out) if out else {"ok": False, "items": []}
+            except Exception:
+                return {"ok": False, "error": out[:300]}
+
         if name == "play_on_laptop_nuvio":
             query = str(args.get("query", "")).strip()
+            mtype = str(args.get("media_type", "") or "").strip().lower()
             if not query:
                 return {"ok": False, "error": "Provide a movie or show title."}
+            argv = [str(Path.home() / ".local/bin/nuvio-quick"), "--query"]
+            if mtype in ("movie", "series"):
+                argv.extend(["--type", mtype])
+            argv.append(query)
             proc = await asyncio.create_subprocess_exec(
-                str(Path.home() / ".local/bin/nuvio-quick"), "--query", query,
+                *argv,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )

@@ -170,16 +170,57 @@ def open_in_nuvio_ws6(meta_type: str, meta_id: str, label: str) -> None:
     notify("Opening in Nuvio (WS 6)", label.lstrip("▶★ ")[:65])
 
 
+def resolve_query(query: str, preferred_type: str = "") -> tuple[str, str, str] | None:
+    q = query.strip().lower()
+    if not q:
+        return None
+    # 1. Check Continue Watching & Saved Library first (exact title match, then substring)
+    local = load_local_items()
+    for exact in (True, False):
+        for mtype, mid, lbl in local:
+            if preferred_type in ("movie", "series") and mtype != preferred_type:
+                continue
+            title = lbl.lstrip("▶★ ").split("  —  ", 1)[0].strip().lower()
+            if (exact and title == q) or (not exact and q in title):
+                return (mtype, mid, lbl)
+    # 2. Fall back to Cinemeta (prefer exact title match across both series & movie)
+    results = search_cinemeta(query)
+    if preferred_type in ("movie", "series"):
+        filtered = [r for r in results if r[0] == preferred_type]
+        if filtered:
+            results = filtered
+    if not results:
+        return None
+    for r in results:
+        title = r[2].split("  —  ", 1)[0].strip().lower()
+        if title == q:
+            return r
+    return results[0]
+
+
 def main() -> int:
+    if len(sys.argv) >= 2 and sys.argv[1] == "--list-local":
+        items = [
+            {"type": t, "id": mid, "label": lbl.lstrip("▶★ ")}
+            for t, mid, lbl in load_local_items()[:20]
+        ]
+        print(json.dumps({"ok": True, "items": items}))
+        return 0
+
     if len(sys.argv) >= 3 and sys.argv[1] == "--query":
-        query = " ".join(sys.argv[2:]).strip()
-        results = search_cinemeta(query)
-        if not results:
+        mtype_pref = ""
+        args = sys.argv[2:]
+        if len(args) >= 2 and args[0] == "--type":
+            mtype_pref = args[1]
+            args = args[2:]
+        query = " ".join(args).strip()
+        match = resolve_query(query, mtype_pref)
+        if not match:
             print(json.dumps({"ok": False, "error": f"No matches found for '{query}'"}))
             return 1
-        mtype, mid, label = results[0]
+        mtype, mid, label = match
         open_in_nuvio_ws6(mtype, mid, label)
-        print(json.dumps({"ok": True, "type": mtype, "id": mid, "label": label}))
+        print(json.dumps({"ok": True, "type": mtype, "id": mid, "label": label.lstrip("▶★ ")}))
         return 0
 
     rows = [("__search__", "", "󰍉 Search any movie or show...")] + load_local_items()
