@@ -1713,6 +1713,7 @@ async def run_groq_session(args: argparse.Namespace, cfg: dict[str, Any]) -> int
             pre_roll: deque[bytes] = deque(maxlen=4)
             recording = False
             speech_frames: list[bytes] = []
+            real_speech_chunks = 0
             silence_count = 0
             noise_floor = 0.0
 
@@ -1723,10 +1724,11 @@ async def run_groq_session(args: argparse.Namespace, cfg: dict[str, Any]) -> int
                     break
                 if muted or (echo_guard and (player.is_playing or busy)):
                     pre_roll.clear()
-                    if recording and len(speech_frames) >= 4:
+                    if recording and real_speech_chunks >= 4:
                         await utterance_q.put(b"".join(speech_frames))
                     recording = False
                     speech_frames.clear()
+                    real_speech_chunks = 0
                     silence_count = 0
                     lvl = player.current_level if (not muted and player.is_playing) else 0.0
                     state.update(force=False, audio_level=round(lvl, 3))
@@ -1744,7 +1746,10 @@ async def run_groq_session(args: argparse.Namespace, cfg: dict[str, Any]) -> int
                     if vad.is_speech(data[off:off + sub_bytes], 16000):
                         vad_hits += 1
 
-                is_speech = (vad_hits >= 2) and (rms >= max(400.0, noise_floor * 1.35))
+                # Require strong speech (all 3 30ms frames when starting, >=2 once talking) + 2x noise floor
+                needed_hits = 2 if recording else 3
+                mult = 1.65 if recording else 2.0
+                is_speech = (vad_hits >= needed_hits) and (rms >= max(600.0, noise_floor * mult))
                 if not is_speech and not recording:
                     noise_floor = (noise_floor * 0.85) + (rms * 0.15)
 
@@ -1752,7 +1757,7 @@ async def run_groq_session(args: argparse.Namespace, cfg: dict[str, Any]) -> int
                 if is_speech:
                     norm_lvl = max(0.25, norm_lvl)
                 elif not recording:
-                    norm_lvl = norm_lvl * 0.25
+                    norm_lvl = norm_lvl * 0.2
                 state.update(force=False, audio_level=round(norm_lvl, 3))
 
                 if is_speech:
@@ -1760,21 +1765,25 @@ async def run_groq_session(args: argparse.Namespace, cfg: dict[str, Any]) -> int
                     if not recording:
                         recording = True
                         speech_frames = list(pre_roll)
+                        real_speech_chunks = 0
                     speech_frames.append(data)
+                    real_speech_chunks += 1
                     silence_count = 0
                     if len(speech_frames) >= 220:  # ~20s max
                         await utterance_q.put(b"".join(speech_frames))
                         recording = False
                         speech_frames.clear()
+                        real_speech_chunks = 0
                 else:
                     if recording:
                         speech_frames.append(data)
                         silence_count += 1
-                        if silence_count >= 5:  # ~0.45s trailing silence
-                            if len(speech_frames) >= 8:  # >= ~0.35s speech + pre-roll
+                        if silence_count >= 10:  # ~0.9s trailing silence so mid-sentence pauses don't cut off
+                            if real_speech_chunks >= 4:  # >= ~0.36s actual speech (ignores clicks/coughs)
                                 await utterance_q.put(b"".join(speech_frames))
                             recording = False
                             speech_frames.clear()
+                            real_speech_chunks = 0
                             silence_count = 0
                     else:
                         pre_roll.append(data)
