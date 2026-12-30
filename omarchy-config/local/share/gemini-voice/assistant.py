@@ -84,7 +84,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "5) Desktop & System: see_screen, get_desktop_state, manage_window (close/fullscreen/float/move), "
         "switch_workspace_or_focus, open_app_or_url, control_system (brightness, night light, power profile, "
         "OneDrive status, lock, sleep, switch to Windows), control_personal_actions (YTM play/pause/skip, "
-        "Brainrot mode, Study mode), type_or_copy_text, and run_shell_command. "
+        "Brainrot mode, Study mode), type_or_copy_text, run_shell_command, and stop_assistant (when the "
+        "user says 'leave', 'bye', 'goodbye', 'stop listening', or 'turn off'). "
         "Execute requested actions immediately without asking for confirmation, EXCEPT ask first before "
         "destructive/reboot actions like switch_to_windows or sleep."
     ),
@@ -220,8 +221,9 @@ class UsageTracker:
 
     def mins_left(self) -> int:
         rem = max(0, self.budget - int(self.data.get(self.field, 0)))
-        # ~2000 tokens/min for typical bidirectional audio
-        return int(round(rem / 2000.0))
+        # Groq turn-based requests include tool schemas (~10k tokens/active min); Gemini Live is ~2k/min
+        per_min = 10000.0 if self.field == "groq_tokens" else 2000.0
+        return int(round(rem / per_min))
 
     def snapshot(self) -> dict[str, Any]:
         self._ensure_today()
@@ -706,6 +708,17 @@ def build_tools(enable_google_search: bool) -> list[types.Tool]:
                     },
                 },
                 "required": ["action"],
+            },
+        ),
+        types.FunctionDeclaration(
+            name="stop_assistant",
+            description=(
+                "Shut down and turn off the voice assistant immediately. Call this whenever the user "
+                "says 'leave', 'bye', 'goodbye', 'stop listening', 'turn off', or 'shut down'."
+            ),
+            parameters={
+                "type": "OBJECT",
+                "properties": {},
             },
         ),
     ]
@@ -1847,6 +1860,16 @@ async def run_groq_session(args: argparse.Namespace, cfg: dict[str, Any]) -> int
 
                 state.update(last_user=user_text[-240:], status="thinking")
 
+                # Instant exit for exact "leave" / "goodbye" / "stop listening" commands
+                norm_cmd = re.sub(r"[.!?,]+$", "", user_text.lower()).strip()
+                if norm_cmd in ("leave", "goodbye", "bye", "stop listening", "shut down", "turn off"):
+                    state.update(status="speaking", last_assistant="Bye!")
+                    await speak_edge_tts("Bye!", tts_voice, player)
+                    while player.is_playing and not stop_event.is_set():
+                        await asyncio.sleep(0.08)
+                    stop_event.set()
+                    return
+
                 if screen_share:
                     jpeg = await asyncio.to_thread(capture_screen_jpeg)
                     b64 = base64.b64encode(jpeg).decode("ascii")
@@ -1867,6 +1890,7 @@ async def run_groq_session(args: argparse.Namespace, cfg: dict[str, Any]) -> int
                     messages[:] = [messages[0]] + messages[-20:]
 
                 reply_text = ""
+                stop_after_reply = False
                 for _ in range(5):
                     resp = await client.chat.completions.create(
                         model=active_model,
@@ -1905,7 +1929,10 @@ async def run_groq_session(args: argparse.Namespace, cfg: dict[str, Any]) -> int
                                 fn_args = json.loads(tc.function.arguments or "{}")
                             except Exception:
                                 fn_args = {}
-                            if fn_name == "see_screen":
+                            if fn_name == "stop_assistant":
+                                res = {"ok": True, "stopping": True}
+                                stop_after_reply = True
+                            elif fn_name == "see_screen":
                                 try:
                                     jpeg = await asyncio.to_thread(capture_screen_jpeg)
                                     b64 = base64.b64encode(jpeg).decode("ascii")
@@ -1948,6 +1975,9 @@ async def run_groq_session(args: argparse.Namespace, cfg: dict[str, Any]) -> int
                     # Wait until playback finishes so echo_guard protects the mic
                     while player.is_playing and not stop_event.is_set():
                         await asyncio.sleep(0.1)
+                if stop_after_reply:
+                    stop_event.set()
+                    return
                 state.update(status="listening")
             except Exception as exc:
                 err_s = str(exc)[:220]
