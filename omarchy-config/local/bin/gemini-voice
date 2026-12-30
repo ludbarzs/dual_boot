@@ -78,6 +78,30 @@ os.chmod(cfg_path, 0o600)
 print(f"Saved API key to {cfg_path}")
 PY
     ;;
+  set-groq-key)
+    key="${1:-}"
+    if [[ -z "$key" ]]; then
+      read -rsp "Paste your Groq API key (from console.groq.com): " key
+      echo
+    fi
+    if [[ -z "$key" ]]; then
+      echo "No key provided." >&2
+      exit 1
+    fi
+    "$VENV_PY" - "$CONFIG_FILE" "$key" <<'PY'
+import json, os, sys
+from pathlib import Path
+cfg_path = Path(sys.argv[1])
+key = sys.argv[2].strip()
+data = json.loads(cfg_path.read_text()) if cfg_path.exists() else {}
+data["groq_api_key"] = key
+data["backend"] = "groq"
+cfg_path.parent.mkdir(parents=True, exist_ok=True)
+cfg_path.write_text(json.dumps(data, indent=2) + "\n")
+os.chmod(cfg_path, 0o600)
+print(f"Saved Groq API key to {cfg_path}")
+PY
+    ;;
   status)
     if [[ -f "$STATE_DIR/state.json" ]]; then
       cat "$STATE_DIR/state.json"
@@ -90,7 +114,7 @@ PY
     tail -n 50 "$LOG_FILE" 2>/dev/null || echo "No logs yet."
     ;;
   *)
-    echo "Usage: gemini-voice {toggle|start|stop|toggle-screen|mute|set-key [KEY]|status|logs}" >&2
+    echo "Usage: gemini-voice {toggle|start|stop|toggle-screen|mute|set-key [KEY]|set-groq-key [KEY]|status|logs}" >&2
     exit 1
     ;;
 esac

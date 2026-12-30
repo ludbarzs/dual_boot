@@ -1,6 +1,12 @@
 {
+  "backend": "auto",
   "api_key": "",
   "api_keys": [],
+  "groq_api_key": "",
+  "groq_model": "llama-3.3-70b-versatile",
+  "groq_vision_model": "meta-llama/llama-4-scout-17b-16e-instruct",
+  "groq_stt_model": "whisper-large-v3-turbo",
+  "groq_tts_voice": "en-US-AvaNeural",
   "model": "gemini-live-1",
   "fallback_models": [
     "gemini-2.5-flash-native-audio-preview-12-2025",

@@ -24,6 +24,8 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import wave
+from collections import deque
 from pathlib import Path
 from typing import Any
 
@@ -40,8 +42,14 @@ PID_FILE = STATE_DIR / "pid"
 LOG_FILE = STATE_DIR / "assistant.log"
 
 DEFAULT_CONFIG: dict[str, Any] = {
+    "backend": "auto",
     "api_key": "",
     "api_keys": [],
+    "groq_api_key": "",
+    "groq_model": "llama-3.3-70b-versatile",
+    "groq_vision_model": "meta-llama/llama-4-scout-17b-16e-instruct",
+    "groq_stt_model": "whisper-large-v3-turbo",
+    "groq_tts_voice": "en-US-AvaNeural",
     "model": "gemini-live-1",
     "fallback_models": [
         "gemini-2.5-flash-native-audio-preview-12-2025",
@@ -1528,8 +1536,413 @@ class AudioPlayer:
                     pass
 
 
+def build_groq_tools() -> list[dict[str, Any]]:
+    """Convert Gemini function declarations into OpenAI/Groq tool schemas."""
+    gemini_tools = build_tools(enable_google_search=False)
+    out: list[dict[str, Any]] = []
+    for decl in gemini_tools[0].function_declarations:
+        params: dict[str, Any] = {"type": "object", "properties": {}}
+        if decl.parameters:
+            props = {}
+            for pname, pschema in (decl.parameters.properties or {}).items():
+                ptype = str(pschema.type).lower().split(".")[-1]
+                props[pname] = {
+                    "type": ptype if ptype in ("string", "integer", "number", "boolean", "array", "object") else "string",
+                    "description": pschema.description or "",
+                }
+            params["properties"] = props
+            if decl.parameters.required:
+                params["required"] = list(decl.parameters.required)
+        out.append({
+            "type": "function",
+            "function": {
+                "name": decl.name,
+                "description": decl.description or "",
+                "parameters": params,
+            },
+        })
+    return out
+
+
+async def speak_edge_tts(text: str, voice: str, player: AudioPlayer) -> None:
+    """Synthesize speech via edge-tts and stream 24kHz PCM into AudioPlayer."""
+    import edge_tts
+
+    clean = re.sub(r"[*_`#]", "", text).strip()
+    if not clean:
+        return
+    comm = edge_tts.Communicate(clean, voice)
+    mp3_buf = bytearray()
+    async for chunk in comm.stream():
+        if chunk.get("type") == "audio" and chunk.get("data"):
+            mp3_buf.extend(chunk["data"])
+    if not mp3_buf:
+        return
+    proc = await asyncio.create_subprocess_exec(
+        "ffmpeg", "-hide_banner", "-loglevel", "error",
+        "-f", "mp3", "-i", "pipe:0",
+        "-f", "s16le", "-ar", "24000", "-ac", "1", "pipe:1",
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    pcm, _ = await proc.communicate(bytes(mp3_buf))
+    if pcm:
+        # Enqueue in 4800-byte (100ms) chunks so player.is_playing tracks smoothly
+        for i in range(0, len(pcm), 4800):
+            await player.enqueue(pcm[i:i + 4800])
+
+
+async def run_groq_session(args: argparse.Namespace, cfg: dict[str, Any]) -> int:
+    import base64
+    from groq import AsyncGroq
+
+    groq_key = (
+        os.environ.get("GROQ_API_KEY")
+        or cfg.get("groq_api_key", "")
+    ).strip()
+    usage = UsageTracker(int(cfg.get("daily_token_budget", 50000)))
+    state = StateTracker(usage)
+
+    if not groq_key:
+        msg = "No GROQ_API_KEY set. Run 'gemini-voice set-groq-key' or add groq_api_key to ~/.config/gemini-voice/config.json."
+        state.update(running=False, status="error", error=msg)
+        notify("Gemini Voice", msg, 6000)
+        print(msg, file=sys.stderr)
+        return 1
+
+    PID_FILE.write_text(str(os.getpid()))
+    muted = False
+    screen_share = bool(args.screen or cfg.get("screen_share_on_start", False))
+    stop_event = asyncio.Event()
+    loop = asyncio.get_running_loop()
+
+    def _on_stop() -> None:
+        stop_event.set()
+
+    def _on_toggle_screen() -> None:
+        nonlocal screen_share
+        screen_share = not screen_share
+        state.update(screen_share=screen_share)
+        notify("Gemini Voice", "Screen sharing ON" if screen_share else "Screen sharing OFF", 2000)
+
+    def _on_toggle_mute() -> None:
+        nonlocal muted
+        muted = not muted
+        state.update(muted=muted)
+        notify("Gemini Voice", "Mic muted" if muted else "Mic unmuted", 1800)
+
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        loop.add_signal_handler(sig, _on_stop)
+    loop.add_signal_handler(signal.SIGUSR1, _on_toggle_screen)
+    loop.add_signal_handler(signal.SIGUSR2, _on_toggle_mute)
+
+    client = AsyncGroq(api_key=groq_key)
+    llm_model = cfg.get("groq_model", "llama-3.3-70b-versatile")
+    vision_model = cfg.get("groq_vision_model", "meta-llama/llama-4-scout-17b-16e-instruct")
+    stt_model = cfg.get("groq_stt_model", "whisper-large-v3-turbo")
+    tts_voice = cfg.get("groq_tts_voice", "en-US-AvaNeural")
+    groq_tools = build_groq_tools()
+
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": cfg["system_instruction"]}
+    ]
+
+    ducker = AudioDucker(int(cfg.get("duck_volume_percent", 18)))
+    player = AudioPlayer()
+    mic_proc: asyncio.subprocess.Process | None = None
+
+    state.update(
+        running=True,
+        status="connecting",
+        muted=muted,
+        screen_share=screen_share,
+        model=llm_model,
+        voice=tts_voice,
+        error="",
+        last_tool="",
+    )
+
+    try:
+        await asyncio.to_thread(ducker.duck_all)
+        await player.start()
+        mic_proc = await asyncio.create_subprocess_exec(
+            "parec",
+            "--rate=16000",
+            "--channels=1",
+            "--format=s16le",
+            "--latency-msec=100",
+            "--client-name=Gemini Voice",
+            "--stream-name=Microphone",
+            stdout=asyncio.subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+
+        echo_guard = bool(cfg.get("echo_guard", True))
+        idle_timeout = float(cfg.get("idle_timeout_seconds", 30))
+        speech_thresh = float(cfg.get("speech_rms_threshold", 550.0))
+        last_activity = time.monotonic()
+        busy = False
+
+        usage.note_session_start()
+        state.update(status="listening", error="", **usage.snapshot())
+        notify("Gemini Voice (Groq)", f"Listening ({llm_model})", 2200)
+
+        utterance_q: asyncio.Queue[bytes] = asyncio.Queue()
+
+        async def mic_vad_loop() -> None:
+            nonlocal last_activity
+            assert mic_proc is not None and mic_proc.stdout is not None
+            frame_bytes = 3200  # 100ms of 16kHz s16le mono
+            pre_roll: deque[bytes] = deque(maxlen=3)
+            recording = False
+            speech_frames: list[bytes] = []
+            silence_count = 0
+
+            while not stop_event.is_set():
+                try:
+                    data = await mic_proc.stdout.readexactly(frame_bytes)
+                except asyncio.IncompleteReadError:
+                    break
+                if muted or (echo_guard and (player.is_playing or busy)):
+                    pre_roll.clear()
+                    if recording and len(speech_frames) >= 4:
+                        await utterance_q.put(b"".join(speech_frames))
+                    recording = False
+                    speech_frames.clear()
+                    silence_count = 0
+                    continue
+
+                samples = array.array("h")
+                samples.frombytes(data)
+                rms = math.sqrt(sum(s * s for s in samples) / len(samples)) if samples else 0.0
+
+                if rms >= speech_thresh:
+                    last_activity = time.monotonic()
+                    if not recording:
+                        recording = True
+                        speech_frames = list(pre_roll)
+                    speech_frames.append(data)
+                    silence_count = 0
+                    if len(speech_frames) >= 200:  # 20s max
+                        await utterance_q.put(b"".join(speech_frames))
+                        recording = False
+                        speech_frames.clear()
+                else:
+                    if recording:
+                        speech_frames.append(data)
+                        silence_count += 1
+                        if silence_count >= 9:  # 0.9s trailing silence
+                            if len(speech_frames) >= 12:  # >= ~0.3s actual speech
+                                await utterance_q.put(b"".join(speech_frames))
+                            recording = False
+                            speech_frames.clear()
+                            silence_count = 0
+                    else:
+                        pre_roll.append(data)
+
+        async def idle_and_duck_loop() -> None:
+            nonlocal last_activity
+            tick = 0
+            while not stop_event.is_set():
+                try:
+                    await asyncio.wait_for(stop_event.wait(), timeout=1.0)
+                    break
+                except asyncio.TimeoutError:
+                    pass
+                tick += 1
+                if tick % 2 == 0:
+                    await asyncio.to_thread(ducker.duck_all)
+                if player.is_playing or busy:
+                    last_activity = time.monotonic()
+                    continue
+                if idle_timeout > 0 and (time.monotonic() - last_activity) >= idle_timeout:
+                    notify("Gemini Voice", f"Stopped after {int(idle_timeout)}s of silence", 2200)
+                    stop_event.set()
+                    break
+
+        async def handle_turn(pcm: bytes) -> None:
+            nonlocal busy, last_activity
+            busy = True
+            last_activity = time.monotonic()
+            try:
+                wav_io = io.BytesIO()
+                with wave.open(wav_io, "wb") as wf:
+                    wf.setnchannels(1)
+                    wf.setsampwidth(2)
+                    wf.setframerate(16000)
+                    wf.writeframes(pcm)
+                wav_bytes = wav_io.getvalue()
+
+                tr = await client.audio.transcriptions.create(
+                    file=("speech.wav", wav_bytes, "audio/wav"),
+                    model=stt_model,
+                    language="en",
+                    response_format="json",
+                )
+                user_text = (getattr(tr, "text", "") or "").strip()
+                if not user_text or user_text.lower() in (".", "thank you.", "you", "bye."):
+                    state.update(status="listening")
+                    return
+
+                state.update(last_user=user_text[-240:], status="thinking")
+
+                if screen_share:
+                    jpeg = await asyncio.to_thread(capture_screen_jpeg)
+                    b64 = base64.b64encode(jpeg).decode("ascii")
+                    messages.append({
+                        "role": "user",
+                        "content": [
+                            {"type": "text", "text": user_text},
+                            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
+                        ],
+                    })
+                    active_model = vision_model
+                else:
+                    messages.append({"role": "user", "content": user_text})
+                    active_model = llm_model
+
+                # Keep conversation history bounded
+                if len(messages) > 25:
+                    messages[:] = [messages[0]] + messages[-20:]
+
+                reply_text = ""
+                for _ in range(5):
+                    resp = await client.chat.completions.create(
+                        model=active_model,
+                        messages=messages,
+                        tools=groq_tools if active_model == llm_model else None,
+                        tool_choice="auto" if active_model == llm_model else None,
+                        max_tokens=300,
+                        temperature=0.4,
+                    )
+                    um = getattr(resp, "usage", None)
+                    if um and getattr(um, "total_tokens", None):
+                        usage.add_fallback_tokens(int(um.total_tokens))
+                        state.update(force=False, **usage.snapshot())
+
+                    choice = resp.choices[0].message
+                    tcalls = getattr(choice, "tool_calls", None) or []
+                    if tcalls:
+                        messages.append({
+                            "role": "assistant",
+                            "content": choice.content or "",
+                            "tool_calls": [
+                                {
+                                    "id": tc.id,
+                                    "type": "function",
+                                    "function": {
+                                        "name": tc.function.name,
+                                        "arguments": tc.function.arguments,
+                                    },
+                                }
+                                for tc in tcalls
+                            ],
+                        })
+                        for tc in tcalls:
+                            fn_name = tc.function.name
+                            try:
+                                fn_args = json.loads(tc.function.arguments or "{}")
+                            except Exception:
+                                fn_args = {}
+                            if fn_name == "see_screen":
+                                jpeg = await asyncio.to_thread(capture_screen_jpeg)
+                                b64 = base64.b64encode(jpeg).decode("ascii")
+                                vresp = await client.chat.completions.create(
+                                    model=vision_model,
+                                    messages=[{
+                                        "role": "user",
+                                        "content": [
+                                            {"type": "text", "text": f"Describe what is currently on the user's screen concisely to help answer: {user_text}"},
+                                            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
+                                        ],
+                                    }],
+                                    max_tokens=250,
+                                )
+                                res = {"ok": True, "screen_description": vresp.choices[0].message.content or ""}
+                            else:
+                                res = await execute_tool(fn_name, fn_args, None, state)
+                            messages.append({
+                                "role": "tool",
+                                "tool_call_id": tc.id,
+                                "content": json.dumps(res),
+                            })
+                        active_model = llm_model
+                        continue
+
+                    reply_text = (choice.content or "").strip()
+                    messages.append({"role": "assistant", "content": reply_text})
+                    break
+
+                if reply_text:
+                    state.update(status="speaking", last_assistant=reply_text[-320:])
+                    await speak_edge_tts(reply_text, tts_voice, player)
+                    # Wait until playback finishes so echo_guard protects the mic
+                    while player.is_playing and not stop_event.is_set():
+                        await asyncio.sleep(0.1)
+                state.update(status="listening")
+            except Exception as exc:
+                err_s = str(exc)[:220]
+                state.update(error=err_s)
+                notify("Gemini Voice (Groq)", err_s, 4500)
+            finally:
+                busy = False
+                last_activity = time.monotonic()
+
+        async def turn_worker() -> None:
+            while not stop_event.is_set():
+                try:
+                    pcm = await asyncio.wait_for(utterance_q.get(), timeout=0.5)
+                except asyncio.TimeoutError:
+                    continue
+                await handle_turn(pcm)
+
+        tasks = [
+            asyncio.create_task(mic_vad_loop()),
+            asyncio.create_task(idle_and_duck_loop()),
+            asyncio.create_task(turn_worker()),
+            asyncio.create_task(stop_event.wait()),
+        ]
+        done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for t in pending:
+            t.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+        for t in done:
+            if not t.cancelled() and t.exception() is not None:
+                raise t.exception()  # type: ignore[misc]
+        return 0
+    except Exception as exc:
+        err_msg = str(exc)[:240]
+        state.update(running=False, status="error", error=err_msg)
+        notify("Gemini Voice Error", err_msg, 6000)
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        if mic_proc and mic_proc.returncode is None:
+            try:
+                mic_proc.terminate()
+                await asyncio.wait_for(mic_proc.wait(), timeout=0.5)
+            except Exception:
+                try:
+                    mic_proc.kill()
+                except Exception:
+                    pass
+        await player.close()
+        ducker.restore()
+        try:
+            PID_FILE.unlink(missing_ok=True)
+        except OSError:
+            pass
+        if state.data.get("status") != "error":
+            state.update(running=False, status="idle", screen_share=False, muted=False, **usage.snapshot())
+
+
 async def run_session(args: argparse.Namespace) -> int:
     cfg = load_config()
+    backend = str(cfg.get("backend", "auto") or "auto").lower().strip()
+    has_groq = bool((os.environ.get("GROQ_API_KEY") or cfg.get("groq_api_key", "")).strip())
+    if backend == "groq" or (backend == "auto" and has_groq):
+        return await run_groq_session(args, cfg)
     keys_to_try: list[str] = []
     if args.api_key:
         keys_to_try.append(args.api_key.strip())
