@@ -65,7 +65,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "and control_samsung_tv (remote keys, volume, power, art mode, cast). "
         "2) Audio & Bluetooth: set_volume, control_audio_output (switch speakers/headphones/Bluetooth), "
         "and control_bluetooth (list/connect/disconnect/pair devices). "
-        "3) Phone (KDE Connect): phone_actions (battery, push current browser URL, send clipboard/text, ring). "
+        "3) Phone (KDE Connect): phone_actions (battery, push current browser URL, send clipboard/text, ring, "
+        "import_photos to import the latest N photos from phone and open the OneDrive folder picker). "
         "4) Productivity & School: productivity_tools (reminders, pomodoro, read/add/complete Todo items), "
         "and search_school_notes (search & open notes in ~/OneDrive/School). "
         "5) Desktop & System: see_screen, get_desktop_state, manage_window (close/fullscreen/float/move), "
@@ -600,18 +601,24 @@ def build_tools(enable_google_search: bool) -> list[types.Tool]:
             description=(
                 "Interact with the user's paired phone via KDE Connect: check phone battery ('battery'), "
                 "send the active browser tab URL to phone ('push_url'), send current clipboard text/image "
-                "to phone ('send_clipboard'), send specific text to phone ('send_text'), or ring phone ('ring')."
+                "to phone ('send_clipboard'), send specific text to phone ('send_text'), ring phone ('ring'), "
+                "or import the latest N photos from the phone and prompt where to save them in OneDrive "
+                "('import_photos' with optional count, e.g. 3)."
             ),
             parameters={
                 "type": "OBJECT",
                 "properties": {
                     "action": {
                         "type": "STRING",
-                        "description": "One of: 'battery', 'push_url', 'send_clipboard', 'send_text', 'ring'.",
+                        "description": "One of: 'battery', 'push_url', 'send_clipboard', 'send_text', 'ring', 'import_photos'.",
                     },
                     "text": {
                         "type": "STRING",
                         "description": "Text or URL to send when action is 'send_text'.",
+                    },
+                    "count": {
+                        "type": "INTEGER",
+                        "description": "Number of latest photos to import from the phone when action is 'import_photos' (e.g. 3). Omit to prompt for the count.",
                     },
                 },
                 "required": ["action"],
@@ -1181,8 +1188,26 @@ async def execute_tool(name: str, args: dict[str, Any], session: Any, state: Sta
         if name == "phone_actions":
             action = str(args.get("action", "")).lower().strip()
             text = str(args.get("text", "") or "").strip()
+            count = args.get("count")
 
             def _phone() -> dict[str, Any]:
+                if action == "import_photos":
+                    cmd = ["foot", "--app-id=TUI.float", "-e", str(Path.home() / ".local/bin/phone-import")]
+                    if count is not None and int(count) > 0:
+                        cmd.append(str(int(count)))
+                    subprocess.Popen(
+                        cmd,
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        start_new_session=True,
+                    )
+                    return {
+                        "ok": True,
+                        "action": "import_photos",
+                        "count": int(count) if count is not None and int(count) > 0 else "prompt",
+                        "message": "Opened OneDrive folder picker for phone photo import.",
+                    }
                 if action == "push_url":
                     res = subprocess.run([str(Path.home() / ".local/bin/phone-push-url")], timeout=8)
                     return {"ok": res.returncode == 0, "action": "push_url"}

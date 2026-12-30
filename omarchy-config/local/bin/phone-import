@@ -39,7 +39,10 @@ if [[ -z "$camera_dir" ]]; then
   exit 1
 fi
 
-count="$(gum input --prompt "Latest photos to import from Poco: " --placeholder "e.g. 3" || true)"
+count="${1:-}"
+if [[ -z "$count" ]]; then
+  count="$(gum input --prompt "Latest photos to import from Poco: " --placeholder "e.g. 3" || true)"
+fi
 [[ -z "$count" ]] && exit 0
 if ! [[ "$count" =~ ^[1-9][0-9]*$ ]]; then
   notify "Phone Import" "Invalid number: $count"
