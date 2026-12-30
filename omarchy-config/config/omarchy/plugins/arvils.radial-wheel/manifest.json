@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "arvils.radial-wheel",
+  "name": "Radial Wheel",
+  "version": "1.0.0",
+  "author": "arvils",
+  "description": "Spider-Man style radial quick-action wheel toggled by SUPER + Z.",
+  "kinds": ["service"],
+  "keepLoaded": true,
+  "entryPoints": {
+    "service": "Service.qml"
+  }
+}

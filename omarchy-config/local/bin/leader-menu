@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""
+SUPER + Z Personal Leader Menu (Which-Key style).
+Tap one single letter (no Enter needed) to launch any custom feature,
+or Esc / Space / z to cancel.
+"""
+
+import os
+import subprocess
+import sys
+import termios
+import tty
+
+CYAN = "\033[1;36m"
+MAGENTA = "\033[1;35m"
+GREEN = "\033[1;32m"
+YELLOW = "\033[1;33m"
+DIM = "\033[2m"
+BOLD = "\033[1m"
+RESET = "\033[0m"
+
+# (key, label, command)
+COL1 = [
+    ("t", "TikTok (Brainrot)", ["/home/arvils/.local/bin/brainrot-mode"]),
+    ("m", "Music Search", ["foot", "--app-id=TUI.float", "-e", "/home/arvils/.local/bin/ytm-search"]),
+    ("n", "Nuvio (WS 6)", ["foot", "--app-id=TUI.float", "-e", "/home/arvils/.local/bin/nuvio-quick"]),
+    ("N", "Nuvio on TV", ["/home/arvils/.local/bin/tv-nuvio", "--remote"]),
+    ("c", "Cast to TV", ["/home/arvils/.local/bin/tv-stream"]),
+    ("y", "YouTube (WS 1)", ["foot", "--app-id=TUI.float", "-e", "/home/arvils/.local/bin/yt-search"]),
+]
+
+COL2 = [
+    ("s", "Study Mode", ["/home/arvils/.local/bin/study-mode"]),
+    ("f", "School Files", ["foot", "--app-id=TUI.float", "-e", "/home/arvils/.local/bin/school-find"]),
+    ("d", "Vim Todo", ["/home/arvils/.local/bin/todo-float"]),
+    ("g", "Gemini (Web)", ["/home/arvils/.local/bin/gemini-quick"]),
+    ("e", "Whiteboard -> AI", ["/home/arvils/.local/bin/whiteboard-ask"]),
+    ("q", "System AI (agy)", ["/home/arvils/.local/bin/sys-ai-quick"]),
+]
+
+COL3 = [
+    ("i", "Import Photos", ["foot", "--app-id=TUI.float", "-e", "/home/arvils/.local/bin/phone-import"]),
+    ("p", "Photos -> PDF", ["foot", "--app-id=TUI.float", "-e", "/home/arvils/.local/bin/phone-pdf"]),
+    ("u", "Push URL", ["/home/arvils/.local/bin/phone-push-url"]),
+    ("v", "Send Clipboard", ["/home/arvils/.local/bin/phone-clipboard"]),
+    ("x", "Phone Gallery", ["/home/arvils/.local/bin/phone-gallery"]),
+    ("w", "Switch Windows", ["sudo", "/usr/local/bin/to-windows"]),
+    ("/", "Guided Tour", ["/home/arvils/.local/bin/my-tour"]),
+]
+
+ALL_ACTIONS = {k: cmd for col in (COL1, COL2, COL3) for k, _, cmd in col}
+# Extra convenience alias: V = reverse file drop to phone
+ALL_ACTIONS["V"] = ["foot", "--app-id=TUI.float", "-e", "/home/arvils/.local/bin/phone-send"]
+
+
+def render() -> None:
+    sys.stdout.write("\033[2J\033[H\033[?25l")
+    print(f"  {BOLD}⚡ LEADER (SUPER + Z){RESET}  {DIM}— tap a single key · Esc to cancel{RESET}\n")
+    print(
+        f"  {MAGENTA}{'🔥 MEDIA & TV':<25}{RESET}"
+        f"  {GREEN}{'🎓 SCHOOL & AI':<25}{RESET}"
+        f"  {YELLOW}{'📱 PHONE & SYSTEM':<25}{RESET}"
+    )
+    rows = max(len(COL1), len(COL2), len(COL3))
+    for i in range(rows):
+        parts = []
+        for col in (COL1, COL2, COL3):
+            if i < len(col):
+                k, lbl, _ = col[i]
+                parts.append(f"  {CYAN}{k}{RESET}  {lbl:<21}")
+            else:
+                parts.append(" " * 26)
+        print("".join(parts))
+    print(f"\n  {DIM}Extras: V = Send file(s) to phone · Reflex keys: Music (SUPER+SHIFT+P/.) · TikTok (SUPER+ALT+J/K/M/P){RESET}", end="", flush=True)
+
+
+def main() -> int:
+    fd = sys.stdin.fileno()
+    old = termios.tcgetattr(fd)
+    try:
+        tty.setcbreak(fd)
+        render()
+        ch = sys.stdin.read(1)
+    finally:
+        sys.stdout.write("\033[?25h")
+        sys.stdout.flush()
+        termios.tcsetattr(fd, termios.TCSADRAIN, old)
+
+    if ch in ("\x1b", " ", "z", "\x03", "\n", "\r"):
+        return 0
+
+    cmd = ALL_ACTIONS.get(ch)
+    if not cmd:
+        return 0
+
+    # Launch detached via uwsm-app so the target survives foot closing immediately
+    subprocess.Popen(
+        ["uwsm-app", "--", *cmd],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

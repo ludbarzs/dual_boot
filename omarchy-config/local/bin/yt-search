@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""
+Floating YouTube Search overlay -> opens either the selected video or the
+YouTube search results page in your existing Firefox instance on Workspace 1.
+"""
+
+import json
+import subprocess
+import sys
+import urllib.parse
+
+
+def notify(title: str, body: str = "") -> None:
+    subprocess.run(
+        ["omarchy-notification-send", "-t", "3000", title, body],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def fmt_dur(sec) -> str:
+    if not isinstance(sec, (int, float)) or sec <= 0:
+        return ""
+    sec = int(sec)
+    h, rem = divmod(sec, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
+
+
+def open_in_firefox_ws1(url: str) -> None:
+    # Firefox automatically reuses its running instance on WS 1
+    subprocess.Popen(
+        ["firefox", "--new-tab", url],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    subprocess.run(
+        ["hyprctl", "eval", "o.workspaces.focus(1)()"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def main() -> int:
+    p = subprocess.run(
+        ["gum", "input", "--prompt", "󰗃 Search YouTube: ", "--placeholder", "Video, lecture, or topic..."],
+        text=True,
+        stdout=subprocess.PIPE,
+    )
+    query = (p.stdout or "").strip()
+    if p.returncode != 0 or not query:
+        return 0
+
+    search_url = f"https://www.youtube.com/results?search_query={urllib.parse.quote_plus(query)}"
+    print(f"Searching YouTube for \"{query}\"...")
+
+    rows: list[tuple[str, str]] = [
+        (search_url, f"󰍉 Open YouTube search results for \"{query}\"")
+    ]
+
+    try:
+        proc = subprocess.run(
+            [
+                "yt-dlp",
+                "--flat-playlist",
+                "--dump-json",
+                "--no-warnings",
+                f"ytsearch12:{query}",
+            ],
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=12,
+        )
+        for line in (proc.stdout or "").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                item = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            vid = item.get("id")
+            title = (item.get("title") or "").strip()
+            if not vid or not title:
+                continue
+            channel = (item.get("channel") or item.get("uploader") or "").strip()
+            dur = fmt_dur(item.get("duration"))
+            meta = " · ".join(x for x in (channel, dur) if x)
+            label = f"{title}  —  {meta}" if meta else title
+            rows.append((f"https://www.youtube.com/watch?v={vid}", label))
+    except Exception:
+        # Even if yt-dlp times out, user can still open the search results page
+        pass
+
+    lines = "\n".join(f"{url}\t{label}" for url, label in rows)
+    fzf = subprocess.run(
+        [
+            "fzf",
+            "--delimiter=\t",
+            "--with-nth=2..",
+            "--expect=alt-enter",
+            "--header=Enter: Play / Open in Firefox (WS 1)  ·  Alt+Enter: Open YouTube Search Page  ·  Esc: Cancel",
+            "--prompt=󰗃 ",
+            "--height=100%",
+            "--reverse",
+            "--no-sort",
+        ],
+        input=lines,
+        text=True,
+        stdout=subprocess.PIPE,
+    )
+    if fzf.returncode != 0 or not fzf.stdout.strip():
+        return 0
+
+    out_lines = fzf.stdout.splitlines()
+    key = out_lines[0].strip() if out_lines else ""
+    selected = out_lines[1] if len(out_lines) > 1 else ""
+
+    if key == "alt-enter":
+        open_in_firefox_ws1(search_url)
+        return 0
+
+    if "\t" not in selected:
+        return 0
+
+    url, _ = selected.split("\t", 1)
+    open_in_firefox_ws1(url)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

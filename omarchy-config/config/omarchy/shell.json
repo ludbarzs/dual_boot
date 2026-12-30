@@ -73,6 +73,12 @@
           "id": "omarchy.tray"
         },
         {
+          "id": "arvils.study-mode"
+        },
+        {
+          "id": "arvils.phone-battery"
+        },
+        {
           "id": "omarchy.tailscale"
         },
         {
@@ -144,5 +150,18 @@
       "Game Vibes"
     ]
   },
-  "plugins": []
+  "plugins": [
+    {
+      "id": "arvils.notifications"
+    },
+    {
+      "id": "arvils.radial-wheel"
+    }
+  ],
+  "disabledPlugins": [
+    "omarchy.notifications"
+  ],
+  "cloneSourceRestores": [
+    "arvils.notifications"
+  ]
 }

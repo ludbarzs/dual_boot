@@ -33,20 +33,23 @@ cp "$SCRIPT_DIR/config/onlyoffice/DesktopEditors.conf" "$HOME/.config/onlyoffice
 cp "$SCRIPT_DIR/config/mimeapps.list" "$HOME/.config/mimeapps.list"
 
 echo "==> 2. Restoring ~/.local/bin scripts & ~/Documents/brainrot-tiktok-ext..."
-for bin in tv-stream tv-nuvio brainrot-mode study-mode phone-clipboard phone-gallery phone-import; do
-  install -m 0755 "$SCRIPT_DIR/local/bin/$bin" "$HOME/.local/bin/$bin"
+for bin in "$SCRIPT_DIR/local/bin/"*; do
+  [[ -f "$bin" ]] || continue
+  install -m 0755 "$bin" "$HOME/.local/bin/$(basename "$bin")"
 done
 mkdir -p "$HOME/Documents"
 rm -rf "$HOME/Documents/brainrot-tiktok-ext"
 cp -a "$SCRIPT_DIR/documents/brainrot-tiktok-ext" "$HOME/Documents/brainrot-tiktok-ext"
 
-echo "==> 3. Installing packages (Antigravity, Sunshine, KDE Connect, sshfs, ONLYOFFICE, OneDrive, Nuvio)..."
+echo "==> 3. Installing packages (Antigravity, Sunshine, KDE Connect, sshfs, yt-dlp, ImageMagick, ONLYOFFICE, OneDrive, Nuvio, Pear Desktop)..."
 omarchy-pkg-add-curated antigravity || omarchy pkg add antigravity
-omarchy pkg add sunshine kdeconnect sshfs
-omarchy pkg aur add onlyoffice-bin onedrive-abraunegg nuvio-desktop-bin
+omarchy pkg add sunshine kdeconnect sshfs yt-dlp imagemagick
+omarchy pkg aur add onlyoffice-bin onedrive-abraunegg nuvio-desktop-bin pear-desktop-bin
 
 echo "==> 4. Installing & patching community/built-in Omarchy plugins..."
 omarchy plugin enable omarchy.media || true
+omarchy plugin enable arvils.radial-wheel || true
+omarchy plugin enable arvils.notifications || true
 if [[ ! -d "$HOME/.config/omarchy/plugins/io.github.surreptitiousfabric.omarchy-frame" ]]; then
   omarchy plugin add https://github.com/SurreptitiousFabric/omarchy-frame.git --enable --yes
 fi
@@ -82,6 +85,12 @@ printf '%s ALL=(root) NOPASSWD: /usr/local/bin/to-windows\n' "$USER" \
   | sudo tee /etc/sudoers.d/dual-boot-to-windows >/dev/null
 sudo chmod 0440 /etc/sudoers.d/dual-boot-to-windows
 sudo visudo -cf /etc/sudoers.d/dual-boot-to-windows
+
+sudo install -o root -g root -m 0755 "$SCRIPT_DIR/system/study-hosts-block" /usr/local/bin/study-hosts-block
+printf '%s ALL=(root) NOPASSWD: /usr/local/bin/study-hosts-block on, /usr/local/bin/study-hosts-block off\n' "$USER" \
+  | sudo tee /etc/sudoers.d/study-hosts-block >/dev/null
+sudo chmod 0440 /etc/sudoers.d/study-hosts-block
+sudo visudo -cf /etc/sudoers.d/study-hosts-block
 
 sudo install -o root -g root -m 0644 "$SCRIPT_DIR/system/40-lid-hibernate.conf" \
   /etc/systemd/logind.conf.d/40-lid-hibernate.conf

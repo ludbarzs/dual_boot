@@ -93,12 +93,15 @@ Column {
             spacing: Style.space(8)
             PageButton { text: "Back"; Layout.fillWidth: true; onClicked: page.service.key("KEY_RETURN") }
             PageButton { text: "Home"; Layout.fillWidth: true; onClicked: page.service.key("KEY_HOME") }
+            PageButton { quiet: true; text: "Source"; Layout.fillWidth: true; onClicked: page.service.key("KEY_SOURCE") }
         }
+        PanelSectionHeader { text: "QUICK SWITCH"; foreground: page.frameForeground; fontFamily: page.uiFont }
         RowLayout {
             width: parent.width
             spacing: Style.space(8)
-            PageButton { quiet: true; text: "Source"; Layout.fillWidth: true; onClicked: page.service.key("KEY_SOURCE") }
-            PageButton { text: "Launch Nuvio"; Layout.fillWidth: true; onClicked: Quickshell.execDetached(["/home/arvils/.local/bin/tv-nuvio"]) }
+            PageButton { text: "Cast PC"; Layout.fillWidth: true; onClicked: Quickshell.execDetached(["/home/arvils/.local/bin/tv-stream"]) }
+            PageButton { text: "HDMI PC"; Layout.fillWidth: true; onClicked: Quickshell.execDetached(["/home/arvils/.local/bin/tv-hdmi"]) }
+            PageButton { text: "Nuvio"; Layout.fillWidth: true; onClicked: Quickshell.execDetached(["/home/arvils/.local/bin/tv-nuvio"]) }
         }
     }
 

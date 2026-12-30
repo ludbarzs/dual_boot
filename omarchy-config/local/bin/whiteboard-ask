@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Capture any screen region (whiteboard photo, math equation, slide, diagram),
+# copy the PNG to the Wayland clipboard, and pop open the browser Gemini scratchpad.
+# Uses your browser Gemini subscription (zero API tokens).
+
+set -euo pipefail
+
+notify() {
+  omarchy-notification-send -t 4000 "$1" "${2:-}" >/dev/null 2>&1 || true
+}
+
+geom="$(slurp 2>/dev/null || true)"
+[[ -z "$geom" ]] && exit 0
+
+tmp_png="$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/whiteboard-XXXXXX.png")"
+trap 'rm -f "$tmp_png"' EXIT
+
+grim -g "$geom" "$tmp_png"
+wl-copy --type image/png < "$tmp_png"
+
+/home/arvils/.local/bin/gemini-quick --show
+
+notify "Whiteboard captured" "Press Ctrl+V in Gemini (e.g. \"convert to clean LaTeX/notes\")"

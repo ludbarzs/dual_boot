@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Toggle the pinned, interactive Guided Tutorial HUD (bottom-right across all workspaces).
+set -euo pipefail
+
+if hyprctl clients -j | python3 -c '
+import json, sys
+found = any((c.get("class") or "") == "org.arvils.tour" for c in json.load(sys.stdin))
+sys.exit(0 if found else 1)
+'; then
+  hyprctl eval '
+for _, w in ipairs(hl.get_windows()) do
+  if w.class == "org.arvils.tour" then
+    hl.dispatch(hl.dsp.window.close({ window = w }))
+  end
+end
+' >/dev/null 2>&1 || true
+  exit 0
+fi
+
+setsid uwsm-app -- foot --app-id=org.arvils.tour -T "Guided Tour" -e /home/arvils/.local/bin/my-tour-hud </dev/null >/dev/null 2>&1 &
+sleep 0.15

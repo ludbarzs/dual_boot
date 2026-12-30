@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Toggle a top-floating System AI overlay (special:sysai) running Antigravity CLI (agy)
+# scoped to ~/.config and ~/.local/bin for quick system questions/tweaks.
+# Tip: Press SUPER + F while focused to expand/shrink it.
+
+set -euo pipefail
+
+has_sysai_window() {
+  hyprctl clients -j | python3 -c '
+import json, sys
+found = any(
+    (c.get("class") or "") == "org.arvils.sysai" or (c.get("initialClass") or "") == "org.arvils.sysai"
+    for c in json.load(sys.stdin)
+)
+sys.exit(0 if found else 1)
+'
+}
+
+is_special_visible() {
+  hyprctl monitors -j | python3 -c '
+import json, sys
+mons = json.load(sys.stdin)
+m = next((x for x in mons if x.get("focused")), mons[0])
+sw = (m.get("specialWorkspace") or {}).get("name") or ""
+sys.exit(0 if sw == "special:sysai" else 1)
+'
+}
+
+toggle_special() {
+  hyprctl eval 'hl.dispatch(hl.dsp.workspace.toggle_special("sysai"))' >/dev/null
+}
+
+if has_sysai_window; then
+  toggle_special
+  exit 0
+fi
+
+setsid uwsm-app -- foot --app-id=org.arvils.sysai -T "System AI" -D "$HOME/.config" -e agy --add-dir "$HOME/.local/bin" </dev/null >/dev/null 2>&1 &
+
+for _ in $(seq 1 50); do
+  if has_sysai_window; then
+    is_special_visible || toggle_special
+    exit 0
+  fi
+  sleep 0.05
+done

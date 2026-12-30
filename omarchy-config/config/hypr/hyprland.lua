@@ -35,6 +35,8 @@ o.window("org\\.omarchy\\.terminal\\.startup", { workspace = "2 silent" })
 o.window("antigravity", { workspace = "3" })
 o.window("org\\.omarchy\\.agent\\.startup", { workspace = "4 silent" })
 o.window("^(ONLYOFFICE|DesktopEditors|onlyoffice-desktopeditors)$", { workspace = "5" })
+o.window("^com-nuvio-app-MainKt$", { workspace = "6" })
+o.window("^com\\.github\\.th-ch\\.youtube-music$", { workspace = "10 silent" })
 
 -- Any non-floating file/app opened on Workspace 5 (other than Folio) opens maximized (keeps top bar visible).
 hl.on("window.open", function(window)
@@ -56,5 +58,48 @@ o.window({ class = "^chrome-www\\.tiktok\\.com__.*$" }, {
   move = { 0, 26 },
   border_size = 0,
   no_initial_focus = true,
+  no_dim = true,
+})
+
+-- Quick Ask Gemini scratchpad (uses browser Gemini login, no API tokens)
+o.window({ class = "^chrome-gemini\\.google\\.com__.*$" }, {
+  float = true,
+  center = true,
+  size = { "(monitor_w*0.52)", "(monitor_h*0.75)" },
+  workspace = "special:gemini",
+})
+
+-- Floating, expandable Vim-mode Todo scratchpad (SUPER+F to expand/shrink)
+o.window({ class = "^org\\.arvils\\.todo$" }, {
+  float = true,
+  center = true,
+  size = { "(monitor_w*0.42)", "(monitor_h*0.58)" },
+  workspace = "special:todo",
+})
+
+-- Floating top-dropdown System AI overlay (Antigravity CLI, SUPER+F to expand/shrink)
+o.window({ class = "^org\\.arvils\\.sysai$" }, {
+  float = true,
+  size = { "(monitor_w*0.55)", "(monitor_h*0.48)" },
+  move = { "(monitor_w*0.225)", 34 },
+  workspace = "special:sysai",
+})
+
+-- Interactive Guided Tutorial HUD (pinned bottom-right across all workspaces, never steals focus)
+o.window({ class = "^org\\.arvils\\.tour$" }, {
+  float = true,
+  pin = true,
+  size = { 490, 155 },
+  move = { "(monitor_w-510)", "(monitor_h-175)" },
+  no_initial_focus = true,
+  no_dim = true,
+})
+
+-- Personal Leader Key (SUPER + Z) Which-Key strip at bottom-center
+o.window({ class = "^org\\.arvils\\.leader$" }, {
+  float = true,
+  pin = true,
+  size = { 840, 250 },
+  move = { "(monitor_w-840)/2", "(monitor_h-280)" },
   no_dim = true,
 })

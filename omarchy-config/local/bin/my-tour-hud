@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+"""
+Live, event-driven Guided Tutorial HUD for your SUPER + Z Leader Menu.
+Pinned bottom-right across all workspaces without stealing focus.
+Automatically advances as you actually perform each keybind!
+Press 's' (when focused) to skip a step, 'q' to quit, or SUPER+Z -> / to toggle off.
+"""
+
+import json
+import os
+import select
+import subprocess
+import sys
+import termios
+import time
+import tty
+
+CYAN = "\033[1;36m"
+MAGENTA = "\033[1;35m"
+GREEN = "\033[1;32m"
+DIM = "\033[2m"
+BOLD = "\033[1m"
+RESET = "\033[0m"
+
+
+def get_clients() -> list[dict]:
+    try:
+        out = subprocess.check_output(["hyprctl", "clients", "-j"], text=True, stderr=subprocess.DEVNULL)
+        return json.loads(out)
+    except Exception:
+        return []
+
+
+def get_monitors() -> list[dict]:
+    try:
+        out = subprocess.check_output(["hyprctl", "monitors", "-j"], text=True, stderr=subprocess.DEVNULL)
+        return json.loads(out)
+    except Exception:
+        return []
+
+
+def active_special() -> str:
+    for m in get_monitors():
+        if m.get("focused"):
+            return ((m.get("specialWorkspace") or {}).get("name") or "")
+    return ""
+
+
+def has_class_prefix(prefix: str) -> bool:
+    return any((c.get("class") or "").startswith(prefix) for c in get_clients())
+
+
+def proc_running(pattern: str) -> bool:
+    r = subprocess.run(["pgrep", "-f", pattern], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return r.returncode == 0
+
+
+def state_is_on(filename: str) -> bool:
+    p = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), filename)
+    try:
+        return open(p).read().strip() == "1"
+    except Exception:
+        return False
+
+
+def clear() -> None:
+    sys.stdout.write("\033[2J\033[H")
+    sys.stdout.flush()
+
+
+def render(idx: int, total: int, cat: str, title: str, bind: str, hint: str, done_flash: bool = False) -> None:
+    clear()
+    filled = int(round(((idx + 1) / total) * 16))
+    bar = "█" * filled + "░" * (16 - filled)
+    status = f"{GREEN}✓ DONE!{RESET}" if done_flash else f"{MAGENTA}{cat}{RESET}"
+    print(f"{DIM}{idx + 1}/{total} [{bar}]{RESET}  {status}")
+    print(f"{BOLD}{title}{RESET}")
+    print(f"{CYAN}⌨  {bind}{RESET}")
+    print(f"{DIM}{hint}{RESET}")
+    print(f"{DIM}Click here: [s] skip · [q] quit · SUPER+Z then / to close{RESET}", end="", flush=True)
+
+
+def wait_until(cond, poll: float = 0.2) -> str:
+    while True:
+        if cond():
+            return "done"
+        r, _, _ = select.select([sys.stdin], [], [], poll)
+        if r:
+            ch = sys.stdin.read(1).lower()
+            if ch == "s":
+                return "skip"
+            if ch in ("q", "\x03", "\x1b"):
+                return "quit"
+
+
+def main() -> int:
+    fd = sys.stdin.fileno()
+    old_settings = termios.tcgetattr(fd)
+    tty.setcbreak(fd)
+    sys.stdout.write("\033[?25l")
+    sys.stdout.flush()
+
+    try:
+        steps = [
+            (
+                "🔥 Brainrot Mode",
+                "Open the pinned TikTok sidebar",
+                "SUPER + Z  →  t",
+                "Carves out 25% left strip + custom auto-scroll Chrome ext!",
+                lambda: has_class_prefix("chrome-www.tiktok.com__"),
+            ),
+            (
+                "🔥 Brainrot Mode",
+                "Scroll/mute/pause in background, then close it",
+                "SUPER + ALT + J/K/M/P   →   SUPER + Z  →  t (close)",
+                "Control TikTok without leaving your window, then SUPER+Z -> t to close.",
+                lambda: not has_class_prefix("chrome-www.tiktok.com__"),
+            ),
+            (
+                "🔥 Samsung TV",
+                "Cast to TV or launch TV Nuvio (press [s] if TV is off)",
+                "SUPER + Z  →  c (Cast)   ·   N (TV Nuvio)   ·   SUPER + Vol",
+                "On-demand Sunshine+Moonlight; red TV bar icon stops cast!",
+                lambda: state_is_on("tv-cast.state") or proc_running("/home/arvils/.local/bin/tv-nuvio"),
+            ),
+            (
+                "🔥 YouTube Music",
+                "Search & play/queue a song (Pear Desktop)",
+                "SUPER + Z  →  m",
+                "Play/Next/Prev: SUPER+SHIFT+P / .  &  SUPER+ALT+. (lockscreen-safe!)",
+                lambda: proc_running("/home/arvils/.local/bin/ytm-search"),
+            ),
+            (
+                "🔥 YouTube Music",
+                "Pick a song to play or queue (or Esc)",
+                "Enter (Play Now)  ·  Alt+Enter (Queue)  ·  Ctrl+N (Play Next)",
+                "Pear Desktop on WS 10 — ad-free + SponsorBlock + synced lyrics.",
+                lambda: not proc_running("/home/arvils/.local/bin/ytm-search"),
+            ),
+            (
+                "🔥 Nuvio -> WS 6",
+                "Open Nuvio Quick Picker (Recently Watched / Search)",
+                "SUPER + Z  →  n",
+                "Skips profile picker, auto-picks first stream, replaces old window!",
+                lambda: proc_running("/home/arvils/.local/bin/nuvio-quick"),
+            ),
+            (
+                "🔥 Nuvio -> WS 6",
+                "Pick a show/movie (or Esc to continue)",
+                "Enter (Open on WS 6)  ·  Esc (Skip)",
+                "Reads your Continue Watching + Library & searches Cinemeta.",
+                lambda: not proc_running("/home/arvils/.local/bin/nuvio-quick"),
+            ),
+            (
+                "🔥 School Finder",
+                "Fuzzy-search any file in ~/OneDrive/School",
+                "SUPER + Z  →  f",
+                "Auto-moves & maximizes PDFs, docs, .md straight onto WS 5!",
+                lambda: proc_running("/home/arvils/.local/bin/school-find"),
+            ),
+            (
+                "🔥 School Finder",
+                "Pick a file to open on WS 5 (or Esc)",
+                "Enter (Open maximized WS 5)  ·  Alt+Enter (Folder in Folio)",
+                "Sorted newest-first across all your school semesters.",
+                lambda: not proc_running("/home/arvils/.local/bin/school-find"),
+            ),
+            (
+                "🔥 Hardcore Study",
+                "Activate Hardcore Study Mode",
+                "SUPER + Z  →  s",
+                "Locks Brainrot, closes TV Nuvio, blocks socials (not YT), starts Pomodoro!",
+                lambda: state_is_on("study-mode.state"),
+            ),
+            (
+                "🔥 Hardcore Study",
+                "Exit Study Mode (click 󰑴 in top-right bar!)",
+                "Click 󰑴 in top-right bar   OR   SUPER + Z  →  s",
+                "Unblocks socials, restores DND & resets Pomodoro.",
+                lambda: not state_is_on("study-mode.state"),
+            ),
+            (
+                "📱 Phone Bridge",
+                "Import latest X photos from phone -> OneDrive",
+                "SUPER + Z  →  i   (PDF Scan: SUPER + Z  →  p)",
+                "Pick how many photos & drill down into ~/OneDrive/School!",
+                lambda: proc_running("/home/arvils/.local/bin/phone-import"),
+            ),
+            (
+                "📱 Phone Bridge",
+                "Choose count & folder (or Esc)",
+                "Enter (Save)  ·  Click 󰄜 Phone Battery in bar to ring phone!",
+                "SUPER+Z -> u (URL) · v (Clipboard) · x (Gallery).",
+                lambda: not proc_running("/home/arvils/.local/bin/phone-import"),
+            ),
+            (
+                "🤖 Overlays & AI",
+                "Pop open your Floating Vim Todo",
+                "SUPER + Z  →  d",
+                "<Space>x toggles [ ]/[x] · SUPER+F expands · synced to OneDrive!",
+                lambda: active_special() == "special:todo",
+            ),
+            (
+                "🤖 Overlays & AI",
+                "Tuck away your Floating Vim Todo",
+                "SUPER + Z  →  d",
+                "Press SUPER+Z -> d again to slide it away.",
+                lambda: active_special() != "special:todo",
+            ),
+            (
+                "🤖 Overlays & AI",
+                "Pop open Browser Gemini (or Top System AI on q!)",
+                "SUPER + Z  →  g   (Whiteboard: e · System AI: q)",
+                "Uses your browser Google login (zero API tokens!).",
+                lambda: active_special() in ("special:gemini", "special:sysai"),
+            ),
+            (
+                "🤖 Overlays & AI",
+                "Tuck away the AI scratchpad",
+                "SUPER + Z  →  g  (or q)",
+                "YouTube Search -> Firefox WS 1 is on SUPER + Z -> y!",
+                lambda: active_special() not in ("special:gemini", "special:sysai"),
+            ),
+        ]
+
+        total = len(steps)
+        for i, (cat, title, bind, hint, cond) in enumerate(steps):
+            render(i, total, cat, title, bind, hint)
+            res = wait_until(cond)
+            if res == "quit":
+                return 0
+            if res == "done":
+                render(i, total, cat, title, bind, hint, done_flash=True)
+                time.sleep(0.65)
+
+        clear()
+        print(f"{GREEN}{BOLD}🎉 Tour Complete — SUPER + Z unlocks everything!{RESET}")
+        print(f"{DIM}Also built into your Omarchy setup:{RESET}")
+        print(f"  {CYAN}SUPER + Z -> w{RESET}         Hibernate & Switch to Windows")
+        print(f"  {CYAN}SUPER + CTRL + T{RESET}       6 Custom Themes (Autumn Cottage -> Summer Horizon)")
+        print(f"  {CYAN}SUPER + SHIFT + ALT + ,{RESET} Notification History (10s auto-dismiss)")
+        print(f"{DIM}Closing in 7s... (or press any key){RESET}", end="", flush=True)
+        select.select([sys.stdin], [], [], 7.0)
+        return 0
+    finally:
+        sys.stdout.write("\033[?25h")
+        sys.stdout.flush()
+        termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

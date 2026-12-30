@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# Toggle a floating, expandable Vim-mode Todo scratchpad (special:todo)
+# synced in ~/OneDrive/School/Todo.md.
+# Tip: Press SUPER + F (or SUPER + ALT + F) while focused to expand/shrink it.
+
+set -euo pipefail
+
+TODO_FILE="$HOME/OneDrive/School/Todo.md"
+mkdir -p "$(dirname "$TODO_FILE")"
+
+if [[ ! -f "$TODO_FILE" ]]; then
+  cat >"$TODO_FILE" <<'EOF'
+# Todo
+
+## Today
+- [ ] 
+
+## School
+- [ ] 
+
+## Backlog
+- [ ] 
+EOF
+fi
+
+has_todo_window() {
+  hyprctl clients -j | python3 -c '
+import json, sys
+found = any(
+    (c.get("class") or "") == "org.arvils.todo" or (c.get("initialClass") or "") == "org.arvils.todo"
+    for c in json.load(sys.stdin)
+)
+sys.exit(0 if found else 1)
+'
+}
+
+is_special_visible() {
+  hyprctl monitors -j | python3 -c '
+import json, sys
+mons = json.load(sys.stdin)
+m = next((x for x in mons if x.get("focused")), mons[0])
+sw = (m.get("specialWorkspace") or {}).get("name") or ""
+sys.exit(0 if sw == "special:todo" else 1)
+'
+}
+
+toggle_special() {
+  hyprctl eval 'hl.dispatch(hl.dsp.workspace.toggle_special("todo"))' >/dev/null
+}
+
+if has_todo_window; then
+  toggle_special
+  exit 0
+fi
+
+# Launch Neovim in floating foot; <Space>x toggles markdown checkboxes in Normal mode
+setsid foot --app-id=org.arvils.todo -T "Todo" -e nvim \
+  -c "lua vim.keymap.set('n', '<leader>x', function() local l = vim.api.nvim_get_current_line(); if l:match('%- %[ %]') then l = l:gsub('%- %[ %]', '- [x]', 1) elseif l:match('%- %[x%]') then l = l:gsub('%- %[x%]', '- [ ]', 1) else l = l:gsub('^(%s*)', '%1- [ ] ', 1) end; vim.api.nvim_set_current_line(l) end, { buffer = true, desc = 'Toggle checkbox' })" \
+  "$TODO_FILE" \
+  </dev/null >/dev/null 2>&1 &
+
+# Wait for the window to map into special:todo, then show it
+for _ in $(seq 1 40); do
+  if has_todo_window; then
+    is_special_visible || toggle_special
+    exit 0
+  fi
+  sleep 0.05
+done

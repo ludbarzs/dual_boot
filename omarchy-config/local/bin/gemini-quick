@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Toggle (or show) a floating browser Gemini scratchpad in Hyprland special:gemini.
+# Uses your regular browser Google login / Gemini subscription (no API tokens).
+# Usage:
+#   gemini-quick         -> toggle visibility (launch if not running)
+#   gemini-quick --show  -> launch if needed and ensure it is visible
+
+set -euo pipefail
+
+PROFILE_DIR="$HOME/.local/share/gemini-quick"
+SHOW_ONLY=false
+[[ "${1:-}" == "--show" ]] && SHOW_ONLY=true
+
+has_gemini_window() {
+  hyprctl clients -j | python3 -c '
+import json, sys
+found = any(
+    "chrome-gemini.google.com__" in ((c.get("class") or "") + " " + (c.get("initialClass") or ""))
+    for c in json.load(sys.stdin)
+)
+sys.exit(0 if found else 1)
+'
+}
+
+is_special_visible() {
+  hyprctl monitors -j | python3 -c '
+import json, sys
+mons = json.load(sys.stdin)
+m = next((x for x in mons if x.get("focused")), mons[0])
+sw = (m.get("specialWorkspace") or {}).get("name") or ""
+sys.exit(0 if sw == "special:gemini" else 1)
+'
+}
+
+toggle_special() {
+  hyprctl eval 'hl.dispatch(hl.dsp.workspace.toggle_special("gemini"))' >/dev/null
+}
+
+if has_gemini_window; then
+  if $SHOW_ONLY; then
+    is_special_visible || toggle_special
+  else
+    toggle_special
+  fi
+  exit 0
+fi
+
+mkdir -p "$PROFILE_DIR"
+
+setsid google-chrome-stable \
+  --app=https://gemini.google.com/app \
+  --user-data-dir="$PROFILE_DIR" \
+  --no-first-run \
+  --no-default-browser-check \
+  </dev/null >/dev/null 2>&1 &
+
+# Wait for the window to map into special:gemini, then show it
+for _ in $(seq 1 60); do
+  if has_gemini_window; then
+    is_special_visible || toggle_special
+    exit 0
+  fi
+  sleep 0.1
+done

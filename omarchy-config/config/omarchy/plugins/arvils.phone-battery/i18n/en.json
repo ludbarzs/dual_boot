@@ -1,0 +1,6 @@
+{
+  "tooltip": "Phone battery: %1% — click to ring phone",
+  "tooltipCharging": "Phone battery: %1% (charging) — click to ring phone",
+  "ringTitle": "Finding Phone",
+  "ringBody": "Ringing your phone via KDE Connect"
+}

@@ -43,4 +43,7 @@ for candidate in \
   fi
 done
 
+# Switch to Workspace 5 (School) so Folio opens there
+hyprctl eval 'o.workspaces.focus(5)()' >/dev/null 2>&1 || true
+
 exec folio "$target"

@@ -36,6 +36,13 @@ end
   exit 0
 fi
 
+# Block opening Brainrot while Study Mode is active
+STUDY_STATE="${XDG_RUNTIME_DIR:-/tmp}/study-mode.state"
+if [[ -f "$STUDY_STATE" ]] && [[ "$(cat "$STUDY_STATE" 2>/dev/null || true)" == "1" ]]; then
+  omarchy-notification-send -t 3500 "Study Mode Active" "Brainrot is locked out! Stay focused on Workspace 5." >/dev/null 2>&1 || true
+  exit 0
+fi
+
 # Determine focused monitor geometry and 20% logical width
 read -r MON MON_X MON_Y LEFT_PX TOP_PX WIN_H < <(
   hyprctl monitors -j | python3 -c '

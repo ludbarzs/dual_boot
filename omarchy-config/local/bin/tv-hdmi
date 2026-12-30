@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""
+Switch Samsung TV directly to HDMI input via its port 8002 WebSocket remote API
+using the already-paired token in ~/.local/state/omarchy-frame/config.json.
+Falls back to frame-controller KEY_SOURCE if needed.
+"""
+
+import base64
+import json
+import os
+import pathlib
+import socket
+import ssl
+import struct
+import subprocess
+import sys
+
+
+def send_ws_key(ip: str, token: str, key: str = "KEY_HDMI") -> bool:
+    name_b64 = base64.b64encode(b"Omarchy").decode()
+    path = f"/api/v2/channels/samsung.remote.control?name={name_b64}"
+    if token:
+        path += f"&token={token}"
+
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+
+    raw_sock = socket.create_connection((ip, 8002), timeout=3.5)
+    sock = ctx.wrap_socket(raw_sock, server_hostname=ip)
+    try:
+        ws_key = base64.b64encode(os.urandom(16)).decode()
+        req = (
+            f"GET {path} HTTP/1.1\r\n"
+            f"Host: {ip}:8002\r\n"
+            f"Upgrade: websocket\r\n"
+            f"Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: {ws_key}\r\n"
+            f"Sec-WebSocket-Version: 13\r\n\r\n"
+        )
+        sock.sendall(req.encode())
+        resp = sock.recv(4096)
+        if b"101" not in resp:
+            return False
+
+        # Read initial ms.channel.connect frame (best-effort)
+        sock.settimeout(1.5)
+        try:
+            sock.recv(4096)
+        except Exception:
+            pass
+
+        payload = json.dumps({
+            "method": "ms.remote.control",
+            "params": {
+                "Cmd": "Click",
+                "DataOfCmd": key,
+                "Option": "false",
+                "TypeOfRemote": "SendRemoteKey",
+            },
+        }).encode("utf-8")
+
+        # Build masked RFC 6455 text frame
+        mask = os.urandom(4)
+        header = bytearray([0x81])
+        length = len(payload)
+        if length < 126:
+            header.append(0x80 | length)
+        elif length < 65536:
+            header.append(0x80 | 126)
+            header.extend(struct.pack("!H", length))
+        else:
+            header.append(0x80 | 127)
+            header.extend(struct.pack("!Q", length))
+        header.extend(mask)
+        masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+        sock.sendall(bytes(header) + masked)
+        return True
+    finally:
+        try:
+            sock.close()
+        except Exception:
+            pass
+
+
+def main() -> int:
+    cfg_path = pathlib.Path.home() / ".local/state/omarchy-frame/config.json"
+    ip, token = "192.168.8.109", ""
+    if cfg_path.exists():
+        try:
+            cfg = json.loads(cfg_path.read_text())
+            ip = cfg.get("ip") or ip
+            token = cfg.get("token") or ""
+        except Exception:
+            pass
+
+    key = sys.argv[1] if len(sys.argv) > 1 else "KEY_HDMI"
+    try:
+        if send_ws_key(ip, token, key):
+            return 0
+    except Exception:
+        pass
+
+    # Fallback: open TV Source picker via frame-controller
+    ctl = pathlib.Path.home() / ".config/omarchy/plugins/io.github.surreptitiousfabric.omarchy-frame/bin/frame-controller"
+    if ctl.exists():
+        subprocess.run([str(ctl), "key", "KEY_SOURCE"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

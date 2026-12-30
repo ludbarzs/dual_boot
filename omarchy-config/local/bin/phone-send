@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Reverse file drop: fuzzy-pick any recent file from ~/OneDrive/School,
+# ~/OneDrive, ~/Downloads, or ~/Pictures and send it straight to your paired
+# phone via KDE Connect. Supports multi-select with Tab!
+
+set -euo pipefail
+
+notify() {
+  omarchy-notification-send -t 3500 "$1" "${2:-}" >/dev/null 2>&1 || true
+}
+
+device_id="$(kdeconnect-cli -a --id-only 2>/dev/null | head -n 1 || true)"
+if [[ -z "$device_id" ]]; then
+  notify "Send to Phone" "No reachable phone found. Open KDE Connect on your phone."
+  exit 1
+fi
+
+search_dirs=()
+for d in "$HOME/OneDrive/School" "$HOME/Downloads" "$HOME/OneDrive" "$HOME/Pictures"; do
+  [[ -d "$d" ]] && search_dirs+=("$d")
+done
+
+# List files newest-first, deduplicated, shown relative to $HOME
+mapfile -t selected < <(
+  find "${search_dirs[@]}" -maxdepth 5 -type f ! -path '*/.*' -printf '%T@\t%p\n' 2>/dev/null \
+  | sort -nr \
+  | awk -F'\t' '!seen[$2]++ { sub("^" ENVIRON["HOME"] "/", "~/", $2); print $2 }' \
+  | fzf \
+      --multi \
+      --header="Send File(s) to Phone (newest first)  ·  Tab: select multiple  ·  Enter: send  ·  Esc: cancel" \
+      --prompt="󰄜 " \
+      --height=100% \
+      --reverse \
+      --no-sort
+) || exit 0
+
+(( ${#selected[@]} == 0 )) && exit 0
+
+sent=0
+last_name=""
+for rel in "${selected[@]}"; do
+  full="${rel/#\~\//$HOME/}"
+  if [[ -f "$full" ]]; then
+    kdeconnect-cli -d "$device_id" --share "$full" >/dev/null 2>&1
+    sent=$((sent + 1))
+    last_name="$(basename "$full")"
+  fi
+done
+
+if (( sent == 1 )); then
+  notify "Sent to phone" "$last_name"
+elif (( sent > 1 )); then
+  notify "Sent ${sent} files to phone" "Last: ${last_name}"
+fi

@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "arvils.phone-battery",
+  "name": "Phone Battery",
+  "version": "1.0.0",
+  "author": "arvils",
+  "description": "Shows paired phone battery via KDE Connect; click to ring phone.",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Phone Battery",
+    "description": "Shows paired phone battery via KDE Connect; click to ring phone",
+    "category": "System",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

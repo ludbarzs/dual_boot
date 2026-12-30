@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Toggle social media block in /etc/hosts (NO YouTube!) for Hardcore Study Mode.
+set -euo pipefail
+
+HOSTS="/etc/hosts"
+BEGIN="# BEGIN OMARCHY-STUDY-MODE"
+END="# END OMARCHY-STUDY-MODE"
+
+DOMAINS=(
+  tiktok.com www.tiktok.com m.tiktok.com
+  instagram.com www.instagram.com
+  reddit.com www.reddit.com old.reddit.com
+  x.com www.x.com twitter.com www.twitter.com mobile.twitter.com
+  facebook.com www.facebook.com m.facebook.com
+  threads.net www.threads.net
+  twitch.tv www.twitch.tv
+  snapchat.com www.snapchat.com web.snapchat.com
+)
+
+strip_block() {
+  awk -v b="$BEGIN" -v e="$END" '
+    $0 == b { skip = 1; next }
+    $0 == e { skip = 0; next }
+    !skip { print }
+  ' "$HOSTS"
+}
+
+tmp="$(mktemp)"
+trap 'rm -f "$tmp"' EXIT
+
+case "${1:-}" in
+  on)
+    strip_block >"$tmp"
+    {
+      echo "$BEGIN"
+      for d in "${DOMAINS[@]}"; do
+        echo "0.0.0.0 $d"
+        echo ":: $d"
+      done
+      echo "$END"
+    } >>"$tmp"
+    install -m 0644 "$tmp" "$HOSTS"
+    ;;
+  off)
+    strip_block >"$tmp"
+    install -m 0644 "$tmp" "$HOSTS"
+    ;;
+  *)
+    echo "Usage: study-hosts-block {on|off}" >&2
+    exit 2
+    ;;
+esac

@@ -1,0 +1,239 @@
+#!/usr/bin/env python3
+"""
+Floating Nuvio Quick Picker -> opens your Recently Watched / Library / Searched
+show or movie directly in Nuvio Desktop on Workspace 6 via nuvio://meta deep links.
+"""
+
+import json
+import pathlib
+import subprocess
+import sys
+import urllib.parse
+import urllib.request
+
+
+def notify(title: str, body: str = "") -> None:
+    subprocess.run(
+        ["omarchy-notification-send", "-t", "3500", title, body],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def unescape_java_props(s: str) -> str:
+    out: list[str] = []
+    i, n = 0, len(s)
+    while i < n:
+        if s[i] == "\\" and i + 1 < n:
+            nxt = s[i + 1]
+            if nxt == "u" and i + 5 < n:
+                out.append(chr(int(s[i + 2 : i + 6], 16)))
+                i += 6
+            elif nxt == "n":
+                out.append("\n")
+                i += 2
+            elif nxt == "r":
+                out.append("\r")
+                i += 2
+            elif nxt == "t":
+                out.append("\t")
+                i += 2
+            else:
+                out.append(nxt)
+                i += 2
+        else:
+            out.append(s[i])
+            i += 1
+    return "".join(out)
+
+
+def read_props_json(filename: str) -> list[dict]:
+    p = pathlib.Path.home() / ".config/nuvio" / filename
+    if not p.exists():
+        return []
+    items: list[dict] = []
+    for line in p.read_text(encoding="utf-8", errors="ignore").splitlines():
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        _, v = line.split("=", 1)
+        try:
+            obj = json.loads(unescape_java_props(v))
+        except Exception:
+            continue
+        if isinstance(obj, dict):
+            for key in ("entries", "items"):
+                if isinstance(obj.get(key), list):
+                    items.extend(obj[key])
+    return items
+
+
+def load_local_items() -> list[tuple[str, str, str]]:
+    """Returns list of (type, id, label) deduplicated, newest-watched first."""
+    seen: set[tuple[str, str]] = set()
+    rows: list[tuple[str, str, str]] = []
+
+    # 1. Recently Watched / Continue Watching
+    progress = read_props_json("nuvio_watch_progress.properties")
+    def sort_key(e: dict) -> float:
+        for k in ("lastWatched", "updatedAt", "lastUpdatedEpochMs", "updatedAtEpochMs", "timestamp"):
+            val = e.get(k)
+            if isinstance(val, (int, float)):
+                return float(val)
+        return 0.0
+
+    progress.sort(key=sort_key, reverse=True)
+    for e in progress:
+        meta_id = str(e.get("parentMetaId") or e.get("id") or "").strip()
+        meta_type = str(e.get("parentMetaType") or e.get("contentType") or e.get("type") or "movie").strip()
+        title = str(e.get("title") or e.get("name") or "").strip()
+        if not meta_id or not title:
+            continue
+        key = (meta_type, meta_id)
+        if key in seen:
+            continue
+        seen.add(key)
+        ep = ""
+        s, ep_n = e.get("seasonNumber"), e.get("episodeNumber")
+        if isinstance(s, int) and isinstance(ep_n, int) and s > 0 and ep_n > 0:
+            ep = f"S{s:02d}E{ep_n:02d} · "
+        rows.append((meta_type, meta_id, f"▶ {title}  —  {ep}{meta_type}"))
+
+    # 2. Saved Library
+    library = read_props_json("nuvio_library.properties")
+    for e in library:
+        meta_id = str(e.get("id") or e.get("metaId") or "").strip()
+        meta_type = str(e.get("type") or e.get("contentType") or "movie").strip()
+        title = str(e.get("name") or e.get("title") or "").strip()
+        if not meta_id or not title:
+            continue
+        key = (meta_type, meta_id)
+        if key in seen:
+            continue
+        seen.add(key)
+        rows.append((meta_type, meta_id, f"★ {title}  —  library · {meta_type}"))
+
+    return rows
+
+
+def search_cinemeta(query: str) -> list[tuple[str, str, str]]:
+    encoded = urllib.parse.quote(query)
+    found: list[tuple[str, str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for mtype in ("movie", "series"):
+        url = f"https://v3-cinemeta.strem.io/catalog/{mtype}/top/search={encoded}.json"
+        try:
+            with urllib.request.urlopen(url, timeout=6.0) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        except Exception:
+            continue
+        for item in (data.get("metas") or [])[:12]:
+            mid = str(item.get("id") or "").strip()
+            name = str(item.get("name") or "").strip()
+            year = str(item.get("releaseInfo") or "").strip()
+            if not mid or not name or (mtype, mid) in seen:
+                continue
+            seen.add((mtype, mid))
+            meta = f"{year} · {mtype}" if year else mtype
+            found.append((mtype, mid, f"{name}  —  {meta}"))
+    return found
+
+
+def open_in_nuvio_ws6(meta_type: str, meta_id: str, label: str) -> None:
+    deep_link = (
+        f"nuvio://meta?type={urllib.parse.quote(meta_type, safe='')}"
+        f"&id={urllib.parse.quote(meta_id, safe='')}"
+    )
+    # Close any existing Nuvio instance first so we never end up with duplicate windows
+    subprocess.run(
+        ["pkill", "-f", "/opt/nuvio/bin/Nuvio"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    subprocess.run(
+        ["hyprctl", "eval", "o.workspaces.focus(6)()"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    subprocess.Popen(
+        [
+            "bash",
+            "-c",
+            'for _ in $(seq 1 20); do pgrep -f "/opt/nuvio/bin/Nuvio" >/dev/null || break; sleep 0.05; done; exec /opt/nuvio/bin/Nuvio "$1"',
+            "_",
+            deep_link,
+        ],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    notify("Opening in Nuvio (WS 6)", label.lstrip("▶★ ")[:65])
+
+
+def main() -> int:
+    rows = [("__search__", "", "󰍉 Search any movie or show...")] + load_local_items()
+    lines = "\n".join(f"{t}\t{mid}\t{lbl}" for t, mid, lbl in rows)
+
+    fzf = subprocess.run(
+        [
+            "fzf",
+            "--delimiter=\t",
+            "--with-nth=3..",
+            "--header=Nuvio (WS 6)  ·  Enter: Open in Nuvio  ·  Type to filter Recently Watched / Library  ·  Esc: Cancel",
+            "--prompt=󰿎 ",
+            "--height=100%",
+            "--reverse",
+            "--no-sort",
+        ],
+        input=lines,
+        text=True,
+        stdout=subprocess.PIPE,
+    )
+    if fzf.returncode != 0 or not fzf.stdout.strip():
+        return 0
+
+    parts = fzf.stdout.strip().split("\t", 2)
+    if len(parts) < 3:
+        return 0
+    mtype, mid, label = parts
+
+    if mtype == "__search__":
+        p = subprocess.run(
+            ["gum", "input", "--prompt", "󰿎 Search movie/show: ", "--placeholder", "e.g. Severance, Dune..."],
+            text=True,
+            stdout=subprocess.PIPE,
+        )
+        query = (p.stdout or "").strip()
+        if p.returncode != 0 or not query:
+            return 0
+        print(f"Searching catalog for \"{query}\"...")
+        results = search_cinemeta(query)
+        if not results:
+            notify("Nuvio Search", f"No matches found for \"{query}\".")
+            return 0
+        s_lines = "\n".join(f"{t}\t{i}\t{l}" for t, i, l in results)
+        fzf2 = subprocess.run(
+            [
+                "fzf",
+                "--delimiter=\t",
+                "--with-nth=3..",
+                "--header=Search Results  ·  Enter: Open in Nuvio (WS 6)  ·  Esc: Cancel",
+                "--prompt=󰿎 ",
+                "--height=100%",
+                "--reverse",
+                "--no-sort",
+            ],
+            input=s_lines,
+            text=True,
+            stdout=subprocess.PIPE,
+        )
+        if fzf2.returncode != 0 or not fzf2.stdout.strip():
+            return 0
+        mtype, mid, label = fzf2.stdout.strip().split("\t", 2)
+
+    open_in_nuvio_ws6(mtype, mid, label)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

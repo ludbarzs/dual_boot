@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# Push the current browser tab URL (or a URL from your clipboard) straight to
+# your paired phone via KDE Connect.
+
+set -euo pipefail
+
+notify() {
+  omarchy-notification-send -t 3500 "$1" "${2:-}" >/dev/null 2>&1 || true
+}
+
+send_key() {
+  local mods="$1"
+  local key="$2"
+  hyprctl eval "hl.dispatch(hl.dsp.send_key_state({ mods = \"${mods}\", key = \"${key}\", state = \"down\" }))" >/dev/null 2>&1 || true
+  sleep 0.03
+  hyprctl eval "hl.dispatch(hl.dsp.send_key_state({ mods = \"${mods}\", key = \"${key}\", state = \"up\" }))" >/dev/null 2>&1 || true
+}
+
+device_id="$(kdeconnect-cli -a --id-only 2>/dev/null | head -n 1 || true)"
+if [[ -z "$device_id" ]]; then
+  notify "Push URL" "No reachable phone found. Open KDE Connect on your phone."
+  exit 1
+fi
+
+active_class="$(hyprctl activewindow -j 2>/dev/null | python3 -c 'import json,sys; print((json.load(sys.stdin).get("class") or "").lower())' 2>/dev/null || true)"
+
+url=""
+if [[ "$active_class" =~ (firefox|chrome|chromium|brave|zen|vivaldi|helium) ]]; then
+  # Wait briefly for SUPER+ALT modifier release if triggered via hotkey
+  sleep 0.15
+  send_key "CTRL" "l"
+  sleep 0.08
+  send_key "CTRL" "c"
+  sleep 0.08
+  send_key "" "Escape"
+  candidate="$(wl-paste --no-newline 2>/dev/null || true)"
+  if [[ "$candidate" =~ ^https?:// ]]; then
+    url="$candidate"
+  fi
+fi
+
+# Fallback: use clipboard if it already holds a URL
+if [[ -z "$url" ]]; then
+  candidate="$(wl-paste --no-newline 2>/dev/null || true)"
+  if [[ "$candidate" =~ ^https?:// ]]; then
+    url="$candidate"
+  fi
+fi
+
+if [[ -z "$url" ]]; then
+  notify "Push URL" "No URL found (focus a browser tab or copy a URL first)."
+  exit 1
+fi
+
+kdeconnect-cli -d "$device_id" --share "$url" >/dev/null 2>&1
+preview="${url:0:65}"
+notify "Sent URL to phone" "$preview"

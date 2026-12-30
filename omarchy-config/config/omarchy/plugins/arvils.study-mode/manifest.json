@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "arvils.study-mode",
+  "name": "Study Mode Indicator",
+  "version": "1.0.0",
+  "author": "arvils",
+  "description": "Shows an active indicator in the bar while Hardcore Study Mode is on; click to exit.",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Study Mode",
+    "description": "Active indicator shown while Study Mode is on; click to exit",
+    "category": "Productivity",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}

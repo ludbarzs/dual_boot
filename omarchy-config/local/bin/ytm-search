@@ -1,0 +1,224 @@
+#!/usr/bin/env python3
+"""
+Floating YouTube Music (Pear Desktop) Song Search -> Play Now / Play Next / Queue.
+Uses Pear Desktop's local API server (http://127.0.0.1:26538).
+"""
+
+import json
+import os
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+
+API = "http://127.0.0.1:26538/api/v1"
+
+
+def notify(title: str, body: str = "") -> None:
+    subprocess.run(
+        ["omarchy-notification-send", "-t", "3500", title, body],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def api_req(method: str, path: str, payload=None, timeout: float = 8.0):
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    headers = {"Content-Type": "application/json"} if data is not None else {}
+    req = urllib.request.Request(f"{API}{path}", data=data, headers=headers, method=method)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read()
+        if not raw:
+            return None
+        try:
+            return json.loads(raw.decode("utf-8", errors="replace"))
+        except json.JSONDecodeError:
+            return raw.decode("utf-8", errors="replace")
+
+
+def extract_results(data) -> list[tuple[str, str]]:
+    seen: set[str] = set()
+    results: list[tuple[str, str]] = []
+
+    def add(vid: str | None, title: str, subtitle: str) -> None:
+        if not vid or vid in seen:
+            return
+        seen.add(vid)
+        label = title.strip()
+        sub = subtitle.strip()
+        if sub:
+            label = f"{label}  —  {sub}"
+        results.append((vid, label))
+
+    def walk(obj) -> None:
+        if isinstance(obj, dict):
+            # Top Result card
+            if "musicCardShelfRenderer" in obj:
+                c = obj["musicCardShelfRenderer"]
+                title_runs = (c.get("title") or {}).get("runs", [])
+                title = "".join(r.get("text", "") for r in title_runs)
+                sub_runs = (c.get("subtitle") or {}).get("runs", [])
+                sub = "".join(r.get("text", "") for r in sub_runs)
+                vid = None
+                for r in title_runs:
+                    vid = (r.get("navigationEndpoint") or {}).get("watchEndpoint", {}).get("videoId")
+                    if vid:
+                        break
+                if not vid:
+                    vid = (
+                        (c.get("onTap") or {})
+                        .get("watchEndpoint", {})
+                        .get("videoId")
+                    )
+                if vid:
+                    add(vid, f"★ {title}", sub)
+
+            # Standard song/video rows
+            if "musicResponsiveListItemRenderer" in obj:
+                r = obj["musicResponsiveListItemRenderer"]
+                vid = (r.get("playlistItemData") or {}).get("videoId")
+                if not vid:
+                    for fc in r.get("flexColumns", []):
+                        runs = (
+                            fc.get("musicResponsiveListItemFlexColumnRenderer", {})
+                            .get("text", {})
+                            .get("runs", [])
+                        )
+                        for run in runs:
+                            v = (run.get("navigationEndpoint") or {}).get("watchEndpoint", {}).get("videoId")
+                            if v:
+                                vid = v
+                                break
+                        if vid:
+                            break
+                if vid:
+                    cols = []
+                    for fc in r.get("flexColumns", []):
+                        runs = (
+                            fc.get("musicResponsiveListItemFlexColumnRenderer", {})
+                            .get("text", {})
+                            .get("runs", [])
+                        )
+                        txt = "".join(x.get("text", "") for x in runs).strip()
+                        if txt:
+                            cols.append(txt)
+                    title = cols[0] if cols else vid
+                    sub = " · ".join(cols[1:]) if len(cols) > 1 else ""
+                    add(vid, title, sub)
+
+            for v in obj.values():
+                walk(v)
+        elif isinstance(obj, list):
+            for v in obj:
+                walk(v)
+
+    walk(data)
+    return results
+
+
+def queue_is_empty() -> bool:
+    try:
+        q = api_req("GET", "/queue", timeout=3.0)
+        if not q or not isinstance(q, dict):
+            return True
+        items = q.get("items") or []
+        return len(items) == 0
+    except Exception:
+        return True
+
+
+def play_now(video_id: str, label: str) -> None:
+    empty = queue_is_empty()
+    api_req("POST", "/queue", {"videoId": video_id, "insertPosition": "INSERT_AFTER_CURRENT_VIDEO"})
+    if empty:
+        try:
+            api_req("POST", "/play")
+        except Exception:
+            pass
+    else:
+        api_req("POST", "/next")
+    notify("Now Playing", label[:70])
+
+
+def play_next(video_id: str, label: str) -> None:
+    api_req("POST", "/queue", {"videoId": video_id, "insertPosition": "INSERT_AFTER_CURRENT_VIDEO"})
+    notify("Playing Next", label[:70])
+
+
+def add_to_queue(video_id: str, label: str) -> None:
+    api_req("POST", "/queue", {"videoId": video_id, "insertPosition": "INSERT_AT_END"})
+    notify("Added to Queue", label[:70])
+
+
+def main() -> int:
+    # Ensure Pear Desktop API is reachable
+    try:
+        urllib.request.urlopen("http://127.0.0.1:26538/swagger", timeout=2.0)
+    except Exception:
+        notify("YouTube Music", "Pear Desktop isn't running on Workspace 10 yet.")
+        return 1
+
+    # Ask for search query
+    p = subprocess.run(
+        ["gum", "input", "--prompt", "󰝚 Search YouTube Music: ", "--placeholder", "Song, artist, or album..."],
+        text=True,
+        stdout=subprocess.PIPE,
+    )
+    query = (p.stdout or "").strip()
+    if p.returncode != 0 or not query:
+        return 0
+
+    print(f"Searching YouTube Music for \"{query}\"...")
+    try:
+        raw = api_req("POST", "/search", {"query": query}, timeout=10.0)
+    except Exception as e:
+        notify("YouTube Music Search", f"Search failed (make sure you're signed in on WS 10): {e}")
+        return 1
+
+    results = extract_results(raw)
+    if not results:
+        notify("YouTube Music Search", f"No songs found for \"{query}\".")
+        return 0
+
+    lines = "\n".join(f"{vid}\t{label}" for vid, label in results)
+    fzf = subprocess.run(
+        [
+            "fzf",
+            "--delimiter=\t",
+            "--with-nth=2..",
+            "--expect=alt-enter,ctrl-q,ctrl-n",
+            "--header=Enter: Play Now  ·  Alt+Enter / Ctrl+Q: Add to Queue  ·  Ctrl+N: Play Next  ·  Esc: Cancel",
+            "--prompt=󰝚 ",
+            "--height=100%",
+            "--reverse",
+            "--no-sort",
+        ],
+        input=lines,
+        text=True,
+        stdout=subprocess.PIPE,
+    )
+    if fzf.returncode != 0 or not fzf.stdout.strip():
+        return 0
+
+    out_lines = fzf.stdout.splitlines()
+    key = out_lines[0].strip() if out_lines else ""
+    selected = out_lines[1] if len(out_lines) > 1 else ""
+    if "\t" not in selected:
+        return 0
+
+    vid, label = selected.split("\t", 1)
+    try:
+        if key in ("alt-enter", "ctrl-q"):
+            add_to_queue(vid, label)
+        elif key == "ctrl-n":
+            play_next(vid, label)
+        else:
+            play_now(vid, label)
+    except Exception as e:
+        notify("YouTube Music", f"Action failed: {e}")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
