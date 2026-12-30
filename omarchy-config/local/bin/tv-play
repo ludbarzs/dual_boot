@@ -243,11 +243,12 @@ def main() -> int:
         # 1. Check Nuvio Continue Watching & Library first via nuvio-quick
         match = None
         try:
-            import importlib.util
-            spec = importlib.util.spec_from_file_location("nuvio_quick", str(pathlib.Path.home() / ".local/bin/nuvio-quick"))
-            if spec and spec.loader:
+            import importlib.machinery, importlib.util
+            loader = importlib.machinery.SourceFileLoader("nuvio_quick", str(pathlib.Path.home() / ".local/bin/nuvio-quick"))
+            spec = importlib.util.spec_from_loader(loader.name, loader)
+            if spec:
                 mod = importlib.util.module_from_spec(spec)
-                spec.loader.exec_module(mod)
+                loader.exec_module(mod)
                 match = mod.resolve_query(args.query, args.media_type)
         except Exception:
             match = None
