@@ -10,6 +10,10 @@ if [[ -f "$TV_CONFIG" ]]; then
   [[ -n "$cfg_ip" ]] && tv_ip="$cfg_ip"
 fi
 
+if [[ "${1:-}" == "--remote" ]]; then
+  omarchy-shell -q shell toggle io.github.surreptitiousfabric.omarchy-frame >/dev/null 2>&1 &
+fi
+
 "$SDB" connect "$tv_ip" >/dev/null 2>&1 || true
 "$SDB" shell 0 execute NuvioTV001.NuvioTV >/dev/null 2>&1 \
   || "$SDB" shell 0 was_execute NuvioTV001.NuvioTV >/dev/null 2>&1

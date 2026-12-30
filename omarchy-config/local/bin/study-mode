@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Toggle Study Mode:
+#   ON:  Closes Brainrot mode if open, enables DND, switches to WS 5 (School),
+#        and starts the Pomodoro timer if idle.
+#   OFF: Disables DND and pauses/resets the Pomodoro timer.
+
+set -euo pipefail
+
+STATE_FILE="${XDG_RUNTIME_DIR:-/tmp}/study-mode.active"
+
+notify() {
+  omarchy-notification-send -t 3000 "$1" "${2:-}" >/dev/null 2>&1 || true
+}
+
+if [[ -f "$STATE_FILE" ]]; then
+  rm -f "$STATE_FILE"
+  omarchy-shell -q notifications toggleDnd >/dev/null 2>&1 || true
+  pomo_phase="$(omarchy-shell community.pomodoro status 2>/dev/null | jq -r '.phase // "idle"' 2>/dev/null || echo "idle")"
+  if [[ "$pomo_phase" != "idle" ]]; then
+    omarchy-shell -q community.pomodoro reset >/dev/null 2>&1 || true
+  fi
+  notify "Study Mode OFF" "Notifications restored and Pomodoro reset."
+else
+  touch "$STATE_FILE"
+
+  # Close Brainrot TikTok sidebar if it's running
+  if hyprctl clients -j 2>/dev/null | jq -e 'any(.[]; (.class // "") | test("^chrome-www\\.tiktok\\.com__"))' >/dev/null 2>&1; then
+    "$HOME/.local/bin/brainrot-mode" >/dev/null 2>&1 || true
+  fi
+
+  # Jump to Workspace 5 (School: Folio + ONLYOFFICE)
+  hyprctl dispatch workspace 5 >/dev/null 2>&1 || true
+
+  # Start Pomodoro if currently idle
+  pomo_phase="$(omarchy-shell community.pomodoro status 2>/dev/null | jq -r '.phase // "idle"' 2>/dev/null || echo "idle")"
+  if [[ "$pomo_phase" == "idle" ]]; then
+    omarchy-shell -q community.pomodoro toggle >/dev/null 2>&1 || true
+  fi
+
+  notify "Study Mode ON" "Workspace 5 · Pomodoro started · DND enabled (SUPER + Alt + O to exit)."
+  # Enable DND right after sending our confirmation notification
+  sleep 0.4
+  omarchy-shell -q notifications toggleDnd >/dev/null 2>&1 || true
+fi

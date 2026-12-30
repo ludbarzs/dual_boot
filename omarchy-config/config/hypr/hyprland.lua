@@ -34,6 +34,19 @@ o.window("firefox", { workspace = "1" })
 o.window("org\\.omarchy\\.terminal\\.startup", { workspace = "2 silent" })
 o.window("antigravity", { workspace = "3" })
 o.window("org\\.omarchy\\.agent\\.startup", { workspace = "4 silent" })
+o.window("^(ONLYOFFICE|DesktopEditors|onlyoffice-desktopeditors)$", { workspace = "5" })
+
+-- Any non-floating file/app opened on Workspace 5 (other than Folio) opens maximized (keeps top bar visible).
+hl.on("window.open", function(window)
+  if not window or window.floating then
+    return
+  end
+  local ws = window.workspace and window.workspace.id
+  local class = (window.class or ""):lower()
+  if ws == 5 and class ~= "folio" and (window.fullscreen or 0) == 0 then
+    hl.dispatch(hl.dsp.window.fullscreen({ mode = "maximized", action = "set", window = window }))
+  end
+end)
 
 -- Brainrot mode: pinned TikTok sidebar on the left (25% width, below top bar)
 o.window({ class = "^chrome-www\\.tiktok\\.com__.*$" }, {

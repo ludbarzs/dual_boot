@@ -1,0 +1,137 @@
+#!/usr/bin/env bash
+# Import the latest N photos from your paired Poco phone straight into a chosen
+# ~/OneDrive/School (or ~/OneDrive) folder using a tree-based drill-down picker.
+
+set -euo pipefail
+
+notify() {
+  omarchy-notification-send -t 4000 "$1" "${2:-}" >/dev/null 2>&1 || true
+}
+
+device_id="$(kdeconnect-cli -a --id-only 2>/dev/null | head -n 1 || true)"
+if [[ -z "$device_id" ]]; then
+  notify "Phone Import" "No reachable phone found. Open KDE Connect on your Poco first."
+  exit 1
+fi
+
+busctl --user call org.kde.kdeconnect "/modules/kdeconnect/devices/${device_id}/sftp" \
+  org.kde.kdeconnect.device.sftp mountAndWait >/dev/null 2>&1 || true
+
+mount_point="$(
+  busctl --user call org.kde.kdeconnect "/modules/kdeconnect/devices/${device_id}/sftp" \
+    org.kde.kdeconnect.device.sftp mountPoint 2>/dev/null \
+    | sed -n 's/^s "\(.*\)"$/\1/p' || true
+)"
+
+camera_dir=""
+for candidate in \
+  "$mount_point/storage/emulated/0/DCIM/Camera" \
+  "$mount_point/primary/DCIM/Camera" \
+  "$mount_point/DCIM/Camera"; do
+  if [[ -d "$candidate" ]]; then
+    camera_dir="$candidate"
+    break
+  fi
+done
+
+if [[ -z "$camera_dir" ]]; then
+  notify "Phone Import" "Could not find DCIM/Camera on phone."
+  exit 1
+fi
+
+count="$(gum input --prompt "Latest photos to import from Poco: " --placeholder "e.g. 3" || true)"
+[[ -z "$count" ]] && exit 0
+if ! [[ "$count" =~ ^[1-9][0-9]*$ ]]; then
+  notify "Phone Import" "Invalid number: $count"
+  exit 1
+fi
+
+# Collect the N newest image files from Camera
+mapfile -t photos < <(
+  find "$camera_dir" -maxdepth 1 -type f \
+    \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' -o -iname '*.heic' \) \
+    -printf '%T@ %p\n' 2>/dev/null \
+  | sort -nr \
+  | head -n "$count" \
+  | cut -d' ' -f2-
+)
+
+if (( ${#photos[@]} == 0 )); then
+  notify "Phone Import" "No photos found in Camera folder."
+  exit 1
+fi
+
+# Tree-based drill-down folder browser starting in ~/OneDrive/School
+root_dir="$HOME/OneDrive"
+cur_dir="$HOME/OneDrive/School"
+[[ -d "$cur_dir" ]] || cur_dir="$root_dir"
+
+LAST_DIR_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/phone-import.last"
+last_dir=""
+if [[ -f "$LAST_DIR_FILE" ]]; then
+  candidate_last="$(cat "$LAST_DIR_FILE" 2>/dev/null || true)"
+  if [[ -n "$candidate_last" && -d "$candidate_last" ]]; then
+    last_dir="$candidate_last"
+  fi
+fi
+
+dest_dir=""
+while true; do
+  rel="${cur_dir#"$HOME/"}"
+  choice="$(
+    {
+      if [[ -n "$last_dir" && "$last_dir" != "$cur_dir" ]]; then
+        echo "↺ Save to last: ~/${last_dir#"$HOME/"}"
+      fi
+      echo "✓ Save ${#photos[@]} photo(s) here"
+      echo "+ New subfolder"
+      if [[ "$cur_dir" != "$root_dir" ]]; then
+        echo "← .. (up)"
+      fi
+      find "$cur_dir" -mindepth 1 -maxdepth 1 -type d -printf '▸ %f/\n' 2>/dev/null | sort
+    } | fzf \
+      --header="Folder: ~/${rel}   (Enter: open / save · Esc: cancel)" \
+      --prompt="> " \
+      --height=100% \
+      --reverse \
+      --no-sort
+  )" || exit 0
+
+  case "$choice" in
+    "↺ Save to last: "*)
+      dest_dir="$last_dir"
+      break
+      ;;
+    "✓ Save "*)
+      dest_dir="$cur_dir"
+      break
+      ;;
+    "+ New subfolder")
+      new_name="$(gum input --prompt "New folder name: " --placeholder "Lecture_01" || true)"
+      if [[ -n "$new_name" && "$new_name" != *"/"* ]]; then
+        mkdir -p "$cur_dir/$new_name"
+        cur_dir="$cur_dir/$new_name"
+      fi
+      ;;
+    "← .. (up)")
+      cur_dir="$(dirname "$cur_dir")"
+      ;;
+    "▸ "*)
+      sub="${choice#▸ }"
+      sub="${sub%/}"
+      cur_dir="$cur_dir/$sub"
+      ;;
+  esac
+done
+
+mkdir -p "$(dirname "$LAST_DIR_FILE")"
+printf '%s\n' "$dest_dir" >"$LAST_DIR_FILE"
+
+echo "Copying ${#photos[@]} photo(s) to $dest_dir..."
+for f in "${photos[@]}"; do
+  cp -p "$f" "$dest_dir/"
+  echo "  + $(basename "$f")"
+done
+
+dest_rel="${dest_dir#"$HOME/"}"
+notify "Imported ${#photos[@]} photo(s)" "Saved to ~/${dest_rel}"

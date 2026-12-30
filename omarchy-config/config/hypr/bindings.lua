@@ -37,6 +37,20 @@ o.bind("SUPER + SHIFT + R", "Reload Hyprland", "hyprctl reload")
 o.rebind("SUPER + SHIFT + S", "Screenshot (region)", "omarchy-capture-screenshot region")
 o.bind("SUPER + ALT + W", "Hibernate & Switch to Windows", "sudo /usr/local/bin/to-windows")
 o.bind("SUPER + ALT + C", "Cast screen to Samsung TV (Sunshine + Moonlight)", "/home/arvils/.local/bin/tv-stream")
+o.bind("SUPER + ALT + N", "Launch Nuvio on TV & open remote", "/home/arvils/.local/bin/tv-nuvio --remote")
+-- Replace SUPER + SHIFT + T (was: Activity / btop) with OCR text capture; move Activity to SUPER + ALT + T.
+o.rebind("SUPER + SHIFT + T", "Extract text (OCR) from screen region", "omarchy-capture-text")
+o.bind("SUPER + ALT + T", "Activity", { tui = "btop" })
+o.bind("SUPER + ALT + O", "Toggle Study Mode (DND + WS 5 + Pomodoro)", "/home/arvils/.local/bin/study-mode")
+o.bind("SUPER + ALT + V", "Send clipboard to phone", "/home/arvils/.local/bin/phone-clipboard")
+o.bind("SUPER + ALT + X", "Open phone gallery in Folio", "/home/arvils/.local/bin/phone-gallery")
+o.bind("SUPER + ALT + I", "Import latest N photos from phone to OneDrive", "foot --app-id=TUI.float -e /home/arvils/.local/bin/phone-import")
+
+-- Samsung TV volume controls (hold SUPER + volume keys)
+local tv_ctl = os.getenv("HOME") .. "/.config/omarchy/plugins/io.github.surreptitiousfabric.omarchy-frame/bin/frame-controller"
+o.bind("SUPER + XF86AudioRaiseVolume", "TV volume up", tv_ctl .. " key KEY_VOLUP", { locked = true, repeating = true })
+o.bind("SUPER + XF86AudioLowerVolume", "TV volume down", tv_ctl .. " key KEY_VOLDOWN", { locked = true, repeating = true })
+o.bind("SUPER + XF86AudioMute", "TV mute", tv_ctl .. " key KEY_MUTE", { locked = true })
 o.bind("SUPER + ALT + B", "Brainrot mode (TikTok)", "/home/arvils/.local/bin/brainrot-mode")
 
 -- Control TikTok sidebar without leaving your current window

@@ -17,6 +17,7 @@ mkdir -p \
   "$HOME/.config/ghostty" \
   "$HOME/.config/omasnap" \
   "$HOME/.config/sunshine" \
+  "$HOME/.config/onlyoffice" \
   "$HOME/.local/bin"
 
 cp -a "$SCRIPT_DIR/config/hypr/." "$HOME/.config/hypr/"
@@ -28,18 +29,20 @@ cp "$SCRIPT_DIR/config/alacritty/alacritty.toml" "$HOME/.config/alacritty/alacri
 cp "$SCRIPT_DIR/config/ghostty/config" "$HOME/.config/ghostty/config"
 cp "$SCRIPT_DIR/config/omasnap/omasnap.conf" "$HOME/.config/omasnap/omasnap.conf"
 cp "$SCRIPT_DIR/config/sunshine/apps.json" "$HOME/.config/sunshine/apps.json"
+cp "$SCRIPT_DIR/config/onlyoffice/DesktopEditors.conf" "$HOME/.config/onlyoffice/DesktopEditors.conf"
+cp "$SCRIPT_DIR/config/mimeapps.list" "$HOME/.config/mimeapps.list"
 
 echo "==> 2. Restoring ~/.local/bin scripts & ~/Documents/brainrot-tiktok-ext..."
-install -m 0755 "$SCRIPT_DIR/local/bin/tv-stream" "$HOME/.local/bin/tv-stream"
-install -m 0755 "$SCRIPT_DIR/local/bin/tv-nuvio" "$HOME/.local/bin/tv-nuvio"
-install -m 0755 "$SCRIPT_DIR/local/bin/brainrot-mode" "$HOME/.local/bin/brainrot-mode"
+for bin in tv-stream tv-nuvio brainrot-mode study-mode phone-clipboard phone-gallery phone-import; do
+  install -m 0755 "$SCRIPT_DIR/local/bin/$bin" "$HOME/.local/bin/$bin"
+done
 mkdir -p "$HOME/Documents"
 rm -rf "$HOME/Documents/brainrot-tiktok-ext"
 cp -a "$SCRIPT_DIR/documents/brainrot-tiktok-ext" "$HOME/Documents/brainrot-tiktok-ext"
 
-echo "==> 3. Installing packages (Antigravity, Sunshine, ONLYOFFICE, OneDrive, Nuvio)..."
+echo "==> 3. Installing packages (Antigravity, Sunshine, KDE Connect, sshfs, ONLYOFFICE, OneDrive, Nuvio)..."
 omarchy-pkg-add-curated antigravity || omarchy pkg add antigravity
-omarchy pkg add sunshine
+omarchy pkg add sunshine kdeconnect sshfs
 omarchy pkg aur add onlyoffice-bin onedrive-abraunegg nuvio-desktop-bin
 
 echo "==> 4. Installing & patching community/built-in Omarchy plugins..."
@@ -90,6 +93,10 @@ if command -v ufw >/dev/null 2>&1; then
   for p in 5353 47998 47999 48000 48002 48010; do
     sudo ufw allow in proto udp from 192.168.0.0/16 to any port "$p" comment omarchy-sunshine >/dev/null
   done
+  sudo ufw allow in proto tcp from 192.168.0.0/16 to any port 1714:1764 comment 'KDE Connect' >/dev/null
+  sudo ufw allow in proto udp from 192.168.0.0/16 to any port 1714:1764 comment 'KDE Connect' >/dev/null
+  sudo ufw allow in on tailscale0 to any port 1714:1764 proto tcp comment 'KDE Connect (Tailscale)' >/dev/null
+  sudo ufw allow in on tailscale0 to any port 1714:1764 proto udp comment 'KDE Connect (Tailscale)' >/dev/null
   sudo ufw reload
 fi
 
@@ -131,5 +138,10 @@ Restore complete! Run these interactive one-time steps when ready:
        - Launch Chrome with --user-data-dir="$HOME/.local/share/brainrot-tiktok"
        - Open chrome://extensions, enable Developer mode, and Load unpacked:
          ~/Documents/brainrot-tiktok-ext
+
+  6. Poco phone over mobile data (Tailscale + KDE Connect):
+       - Run: omarchy install service tailscale
+       - Pair KDE Connect on Poco (add laptop Tailscale IP under Add devices by IP)
+       - Enable 'Filesystem access' in Poco KDE Connect and add DCIM / internal storage
 ======================================================================
 EOF

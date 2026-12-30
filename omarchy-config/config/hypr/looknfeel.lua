@@ -7,6 +7,10 @@ hl.config({
     border_size = 1,
   },
 
+  decoration = {
+    rounding = 5,
+  },
+
   scrolling = {
     column_width = 0.5,
   },

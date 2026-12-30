@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Send current Wayland clipboard (image OR text/URL) to your paired phone via KDE Connect.
+
+set -euo pipefail
+
+notify() {
+  omarchy-notification-send -t 3000 "$1" "${2:-}" >/dev/null 2>&1 || true
+}
+
+if ! command -v kdeconnect-cli >/dev/null 2>&1; then
+  notify "Phone Clipboard" "kdeconnect is not installed yet."
+  exit 1
+fi
+
+device_id="$(kdeconnect-cli -a --id-only 2>/dev/null | head -n 1 || true)"
+if [[ -z "$device_id" ]]; then
+  notify "Phone Clipboard" "No reachable phone found. Make sure KDE Connect is open on your Poco."
+  exit 1
+fi
+
+types="$(wl-paste --list-types 2>/dev/null || true)"
+
+# If the clipboard holds an image (e.g. from SUPER + Shift + S), send the image file!
+for mime in image/png image/jpeg image/webp; do
+  if grep -qx "$mime" <<<"$types"; then
+    ext="${mime#image/}"
+    tmp_file="${XDG_RUNTIME_DIR:-/tmp}/phone-clip-$(date +%Y%m%d-%H%M%S).${ext}"
+    wl-paste --type "$mime" >"$tmp_file"
+    kdeconnect-cli -d "$device_id" --share "$tmp_file" >/dev/null 2>&1
+    notify "Sent image to phone" "$(basename "$tmp_file")"
+    exit 0
+  fi
+done
+
+clip="$(wl-paste --no-newline 2>/dev/null || true)"
+if [[ -z "$clip" ]]; then
+  notify "Phone Clipboard" "Clipboard is empty."
+  exit 1
+fi
+
+kdeconnect-cli -d "$device_id" --share-text "$clip" >/dev/null 2>&1
+preview="${clip:0:60}"
+notify "Sent to phone" "$preview"
