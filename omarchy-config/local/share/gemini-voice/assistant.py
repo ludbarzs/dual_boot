@@ -1671,7 +1671,7 @@ async def run_groq_session(args: argparse.Namespace, cfg: dict[str, Any]) -> int
             "--rate=16000",
             "--channels=1",
             "--format=s16le",
-            "--latency-msec=100",
+            "--latency-msec=40",
             "--client-name=Gemini Voice",
             "--stream-name=Microphone",
             stdout=asyncio.subprocess.PIPE,
@@ -1692,12 +1692,17 @@ async def run_groq_session(args: argparse.Namespace, cfg: dict[str, Any]) -> int
 
         async def mic_vad_loop() -> None:
             nonlocal last_activity
+            import webrtcvad
+
             assert mic_proc is not None and mic_proc.stdout is not None
-            frame_bytes = 3200  # 100ms of 16kHz s16le mono
-            pre_roll: deque[bytes] = deque(maxlen=3)
+            vad = webrtcvad.Vad(3)  # Aggressive: filters ambient noise/music
+            sub_bytes = 960  # 30ms at 16kHz s16le mono
+            frame_bytes = sub_bytes * 3  # 90ms chunk
+            pre_roll: deque[bytes] = deque(maxlen=4)
             recording = False
             speech_frames: list[bytes] = []
             silence_count = 0
+            noise_floor = 0.0
 
             while not stop_event.is_set():
                 try:
@@ -1717,14 +1722,26 @@ async def run_groq_session(args: argparse.Namespace, cfg: dict[str, Any]) -> int
                 samples.frombytes(data)
                 rms = math.sqrt(sum(s * s for s in samples) / len(samples)) if samples else 0.0
 
-                if rms >= speech_thresh:
+                if noise_floor == 0.0:
+                    noise_floor = rms
+
+                vad_hits = 0
+                for off in (0, sub_bytes, sub_bytes * 2):
+                    if vad.is_speech(data[off:off + sub_bytes], 16000):
+                        vad_hits += 1
+
+                is_speech = (vad_hits >= 2) and (rms >= max(400.0, noise_floor * 1.35))
+                if not is_speech and not recording:
+                    noise_floor = (noise_floor * 0.85) + (rms * 0.15)
+
+                if is_speech:
                     last_activity = time.monotonic()
                     if not recording:
                         recording = True
                         speech_frames = list(pre_roll)
                     speech_frames.append(data)
                     silence_count = 0
-                    if len(speech_frames) >= 200:  # 20s max
+                    if len(speech_frames) >= 220:  # ~20s max
                         await utterance_q.put(b"".join(speech_frames))
                         recording = False
                         speech_frames.clear()
@@ -1732,8 +1749,8 @@ async def run_groq_session(args: argparse.Namespace, cfg: dict[str, Any]) -> int
                     if recording:
                         speech_frames.append(data)
                         silence_count += 1
-                        if silence_count >= 9:  # 0.9s trailing silence
-                            if len(speech_frames) >= 12:  # >= ~0.3s actual speech
+                        if silence_count >= 5:  # ~0.45s trailing silence
+                            if len(speech_frames) >= 8:  # >= ~0.35s speech + pre-roll
                                 await utterance_q.put(b"".join(speech_frames))
                             recording = False
                             speech_frames.clear()
