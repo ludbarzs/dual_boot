@@ -46,7 +46,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "api_key": "",
     "api_keys": [],
     "groq_api_key": "",
-    "groq_model": "llama-3.3-70b-versatile",
+    "groq_model": "openai/gpt-oss-120b",
     "groq_vision_model": "meta-llama/llama-4-scout-17b-16e-instruct",
     "groq_stt_model": "whisper-large-v3-turbo",
     "groq_tts_voice": "en-US-AvaNeural",
@@ -1638,7 +1638,7 @@ async def run_groq_session(args: argparse.Namespace, cfg: dict[str, Any]) -> int
     loop.add_signal_handler(signal.SIGUSR2, _on_toggle_mute)
 
     client = AsyncGroq(api_key=groq_key)
-    llm_model = cfg.get("groq_model", "llama-3.3-70b-versatile")
+    llm_model = cfg.get("groq_model", "openai/gpt-oss-120b")
     vision_model = cfg.get("groq_vision_model", "meta-llama/llama-4-scout-17b-16e-instruct")
     stt_model = cfg.get("groq_stt_model", "whisper-large-v3-turbo")
     tts_voice = cfg.get("groq_tts_voice", "en-US-AvaNeural")
@@ -1846,20 +1846,28 @@ async def run_groq_session(args: argparse.Namespace, cfg: dict[str, Any]) -> int
                             except Exception:
                                 fn_args = {}
                             if fn_name == "see_screen":
-                                jpeg = await asyncio.to_thread(capture_screen_jpeg)
-                                b64 = base64.b64encode(jpeg).decode("ascii")
-                                vresp = await client.chat.completions.create(
-                                    model=vision_model,
-                                    messages=[{
-                                        "role": "user",
-                                        "content": [
-                                            {"type": "text", "text": f"Describe what is currently on the user's screen concisely to help answer: {user_text}"},
-                                            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
-                                        ],
-                                    }],
-                                    max_tokens=250,
-                                )
-                                res = {"ok": True, "screen_description": vresp.choices[0].message.content or ""}
+                                try:
+                                    jpeg = await asyncio.to_thread(capture_screen_jpeg)
+                                    b64 = base64.b64encode(jpeg).decode("ascii")
+                                    vresp = await client.chat.completions.create(
+                                        model=vision_model,
+                                        messages=[{
+                                            "role": "user",
+                                            "content": [
+                                                {"type": "text", "text": f"Describe what is currently on the user's screen concisely to help answer: {user_text}"},
+                                                {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
+                                            ],
+                                        }],
+                                        max_tokens=250,
+                                    )
+                                    res = {"ok": True, "screen_description": vresp.choices[0].message.content or ""}
+                                except Exception as vex:
+                                    desktop = await execute_tool("get_desktop_state", {}, None, state)
+                                    res = {
+                                        "ok": False,
+                                        "error": f"Vision model unavailable ({str(vex)[:80]}). Desktop state instead:",
+                                        "desktop_state": desktop,
+                                    }
                             else:
                                 res = await execute_tool(fn_name, fn_args, None, state)
                             messages.append({
