@@ -41,6 +41,7 @@ LOG_FILE = STATE_DIR / "assistant.log"
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "api_key": "",
+    "api_keys": [],
     "model": "gemini-live-1",
     "fallback_models": [
         "gemini-2.5-flash-native-audio-preview-12-2025",
@@ -56,8 +57,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "enable_google_search": True,
     "system_instruction": (
         "You are a fast, friendly, concise real-time voice assistant running on the user's "
-        "Omarchy Linux (Hyprland) desktop. Speak naturally in short, conversational sentences "
-        "suitable for audio: avoid markdown, bullet points, code blocks, or reading raw URLs aloud. "
+        "Omarchy Linux (Hyprland) desktop. Always speak and respond in English only, even if "
+        "background audio or transcription looks like another language. Speak naturally in short, "
+        "conversational sentences suitable for audio: avoid markdown, bullet points, code blocks, "
+        "or reading raw URLs aloud. "
         "You have direct tools for: "
         "1) Music & Video: play_youtube_music (search & play/queue on YouTube Music), "
         "youtube_search_or_play (search or play YouTube videos in Firefox), "
@@ -1527,17 +1530,23 @@ class AudioPlayer:
 
 async def run_session(args: argparse.Namespace) -> int:
     cfg = load_config()
-    api_key = (
-        args.api_key
-        or os.environ.get("GEMINI_API_KEY")
-        or os.environ.get("GOOGLE_API_KEY")
-        or cfg.get("api_key", "")
-    ).strip()
+    keys_to_try: list[str] = []
+    if args.api_key:
+        keys_to_try.append(args.api_key.strip())
+    else:
+        for env_name in ("GEMINI_API_KEY", "GOOGLE_API_KEY"):
+            v = os.environ.get(env_name, "").strip()
+            if v and v not in keys_to_try:
+                keys_to_try.append(v)
+        for k in [cfg.get("api_key", "")] + list(cfg.get("api_keys", []) or []):
+            ks = str(k or "").strip()
+            if ks and ks not in keys_to_try:
+                keys_to_try.append(ks)
 
-    usage = UsageTracker(int(cfg.get("daily_token_budget", 250000)))
+    usage = UsageTracker(int(cfg.get("daily_token_budget", 50000)))
     state = StateTracker(usage)
 
-    if not api_key:
+    if not keys_to_try:
         msg = "No GEMINI_API_KEY set. Run 'gemini-voice set-key' or add it to ~/.config/gemini-voice/config.json."
         state.update(running=False, status="error", error=msg)
         notify("Gemini Voice", msg, 6000)
@@ -1572,7 +1581,6 @@ async def run_session(args: argparse.Namespace) -> int:
     loop.add_signal_handler(signal.SIGUSR1, _on_toggle_screen)
     loop.add_signal_handler(signal.SIGUSR2, _on_toggle_mute)
 
-    client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
     voice_name = args.voice or cfg.get("voice", "Kore")
     models_to_try = [args.model or cfg.get("model", "gemini-live-1")]
     for m in cfg.get("fallback_models", []):
@@ -1612,11 +1620,16 @@ async def run_session(args: argparse.Namespace) -> int:
     mic_proc: asyncio.subprocess.Process | None = None
 
     try:
-        for model_id in models_to_try:
-            state.update(model=model_id, status="connecting")
-            try:
-                async with client.aio.live.connect(model=model_id, config=live_config) as session:
-                    await asyncio.to_thread(ducker.duck_all)
+        for key_idx, current_key in enumerate(keys_to_try):
+            client = genai.Client(api_key=current_key, http_options={"api_version": "v1beta"})
+            switched_to_next_key = False
+            for model_id in models_to_try:
+                state.update(model=model_id, status="connecting")
+                try:
+                    async with client.aio.live.connect(model=model_id, config=live_config) as session:
+                        if key_idx > 0:
+                            notify("Gemini Voice", f"Switched to backup API key #{key_idx + 1}", 3000)
+                        await asyncio.to_thread(ducker.duck_all)
                     await player.start()
                     mic_proc = await asyncio.create_subprocess_exec(
                         "parec",
@@ -1780,14 +1793,19 @@ async def run_session(args: argparse.Namespace) -> int:
                                 raise exc
                     last_err = None
                     break
-            except Exception as exc:
-                last_err = exc
-                if stop_event.is_set():
+                except Exception as exc:
+                    last_err = exc
+                    if stop_event.is_set():
+                        break
+                    err_s = str(exc).lower()
+                    if any(k in err_s for k in ("quota", "exceeded", "429", "resource_exhausted", "1011", "api key", "permission")):
+                        switched_to_next_key = True
+                        break
+                    # Try next fallback model if model not found / unsupported
+                    if any(k in err_s for k in ("not found", "unsupported", "invalid argument", "1008")):
+                        continue
                     break
-                # Try next fallback model if model not found / unsupported
-                err_s = str(exc).lower()
-                if any(k in err_s for k in ("not found", "unsupported", "invalid argument", "1008")):
-                    continue
+            if last_err is None or stop_event.is_set() or not switched_to_next_key:
                 break
 
         if last_err is not None and not stop_event.is_set():
