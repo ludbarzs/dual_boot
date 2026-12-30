@@ -20,6 +20,7 @@ BarWidget {
   property string lastAssistant: ""
   property string lastTool: ""
   property string lastError: ""
+  property real audioLevel: 0.0
   property int usagePct: 0
   property int usageTokens: 0
   property int usageBudget: 250000
@@ -60,6 +61,7 @@ BarWidget {
       root.lastAssistant = plainText(data.last_assistant, 260)
       root.lastTool = plainText(data.last_tool, 60)
       root.lastError = plainText(data.error, 200)
+      root.audioLevel = Math.max(0.0, Math.min(1.0, Number(data.audio_level) || 0.0))
       root.usagePct = Math.max(0, Math.min(100, parseInt(data.usage_pct, 10) || 0))
       root.usageTokens = Math.max(0, parseInt(data.usage_tokens, 10) || 0)
       root.usageBudget = Math.max(1000, parseInt(data.usage_budget, 10) || 250000)
@@ -263,16 +265,14 @@ BarWidget {
                 opacity: root.voiceMuted ? 0.4 : 1.0
                 height: {
                   if (root.voiceMuted) return Style.space(4)
-                  var phase = hudWindow.wavePhase + index * 0.85
-                  var wave = (Math.sin(phase) + 1) * 0.5
-                  if (root.voiceStatus === "speaking") {
-                    return Style.space(6) + wave * Style.space(16)
-                  }
+                  var envelope = [0.55, 0.85, 1.0, 0.85, 0.55][index] || 0.7
+                  var ripple = 0.75 + 0.25 * Math.sin(hudWindow.wavePhase * 1.4 + index * 1.1)
                   if (root.voiceStatus === "thinking" || root.voiceStatus === "connecting") {
-                    return Style.space(5) + wave * Style.space(10)
+                    var thinkWave = (Math.sin(hudWindow.wavePhase + index * 0.85) + 1) * 0.5
+                    return Style.space(5) + thinkWave * Style.space(10)
                   }
-                  // Listening: gentle breathing wave
-                  return Style.space(5) + wave * Style.space(9)
+                  var lvl = Math.max(0.0, Math.min(1.0, root.audioLevel))
+                  return Style.space(4) + lvl * envelope * ripple * Style.space(18)
                 }
 
                 Behavior on height {

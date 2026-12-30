@@ -252,6 +252,7 @@ class StateTracker:
             "last_assistant": "",
             "last_tool": "",
             "error": "",
+            "audio_level": 0.0,
             **snap,
             "updated_at": time.time(),
         }
@@ -264,7 +265,7 @@ class StateTracker:
 
     def _flush(self, force: bool = False) -> None:
         now = time.monotonic()
-        if not force and (now - self._last_flush) < 0.25:
+        if not force and (now - self._last_flush) < 0.09:
             return
         self._last_flush = now
         try:
@@ -1451,10 +1452,14 @@ class AudioPlayer:
         self._task: asyncio.Task[None] | None = None
         self._closed = False
         self.playing_until: float = 0.0
+        self.current_level: float = 0.0
 
     @property
     def is_playing(self) -> bool:
-        return time.monotonic() < (self.playing_until + 0.35)
+        if time.monotonic() < (self.playing_until + 0.35):
+            return True
+        self.current_level = 0.0
+        return False
 
     async def start(self) -> None:
         await self._spawn()
@@ -1495,6 +1500,11 @@ class AudioPlayer:
             # 24kHz * 2 bytes/sample = 48000 bytes/sec
             dur = len(pcm_bytes) / 48000.0
             self.playing_until = max(now, self.playing_until) + dur
+            samples = array.array("h")
+            samples.frombytes(pcm_bytes)
+            if samples:
+                rms = math.sqrt(sum(s * s for s in samples) / len(samples))
+                self.current_level = min(1.0, max(0.0, rms / 9000.0))
             await self.queue.put(pcm_bytes)
 
     async def interrupt(self) -> None:
@@ -1716,6 +1726,8 @@ async def run_groq_session(args: argparse.Namespace, cfg: dict[str, Any]) -> int
                     recording = False
                     speech_frames.clear()
                     silence_count = 0
+                    lvl = player.current_level if (not muted and player.is_playing) else 0.0
+                    state.update(force=False, audio_level=round(lvl, 3))
                     continue
 
                 samples = array.array("h")
@@ -1733,6 +1745,13 @@ async def run_groq_session(args: argparse.Namespace, cfg: dict[str, Any]) -> int
                 is_speech = (vad_hits >= 2) and (rms >= max(400.0, noise_floor * 1.35))
                 if not is_speech and not recording:
                     noise_floor = (noise_floor * 0.85) + (rms * 0.15)
+
+                norm_lvl = min(1.0, max(0.0, (rms - noise_floor) / max(1800.0, noise_floor * 1.6)))
+                if is_speech:
+                    norm_lvl = max(0.25, norm_lvl)
+                elif not recording:
+                    norm_lvl = norm_lvl * 0.25
+                state.update(force=False, audio_level=round(norm_lvl, 3))
 
                 if is_speech:
                     last_activity = time.monotonic()
@@ -2098,6 +2117,8 @@ async def run_session(args: argparse.Namespace) -> int:
                             except asyncio.IncompleteReadError:
                                 break
                             if muted or (echo_guard and player.is_playing):
+                                lvl = player.current_level if (not muted and player.is_playing) else 0.0
+                                state.update(force=False, audio_level=round(lvl, 3))
                                 continue
                             # Lightweight RMS check to reset 30s silence timer on user speech
                             samples = array.array("h")
@@ -2106,6 +2127,7 @@ async def run_session(args: argparse.Namespace) -> int:
                                 rms = math.sqrt(sum(s * s for s in samples) / len(samples))
                                 if rms > 500.0:
                                     last_activity = time.monotonic()
+                                state.update(force=False, audio_level=round(min(1.0, rms / 10000.0), 3))
                             await session.send_realtime_input(
                                 audio=types.Blob(data=data, mime_type="audio/pcm;rate=16000")
                             )
