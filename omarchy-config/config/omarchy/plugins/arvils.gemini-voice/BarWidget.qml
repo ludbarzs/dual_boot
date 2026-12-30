@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import Quickshell.Wayland
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
@@ -28,6 +29,15 @@ BarWidget {
   readonly property string homeDir: Quickshell.env("HOME") || ""
   readonly property string statePath: homeDir + "/.local/state/gemini-voice/state.json"
   readonly property string cliBin: homeDir + "/.local/bin/gemini-voice"
+  readonly property var hostWindow: root.QsWindow.window
+  readonly property var hostScreen: hostWindow ? hostWindow.screen : null
+
+  readonly property color accentTint: {
+    if (voiceMuted) return Commons.Color.popups.text
+    if (voiceStatus === "speaking" || voiceStatus === "thinking" || voiceStatus === "connecting")
+      return Commons.Color.accent
+    return Commons.Color.bar.active
+  }
 
   function close() {
     popupOpen = false
@@ -70,15 +80,35 @@ BarWidget {
     return strings.t("statusIdle")
   }
 
-  function glyphText() {
+  function barText() {
     if (!voiceRunning) {
       return voiceStatus === "error" ? "󰙴 !" : "󰙴"
     }
-    if (voiceMuted) return "󰍭"
-    var base = "󰍬"
-    if (voiceStatus === "speaking") base = "󰕾"
-    else if (voiceStatus === "connecting" || voiceStatus === "thinking") base = "󱑽"
-    return screenSharing ? (base + " 󰈈") : base
+    var icon = "󰍬"
+    var word = strings.t("statusListening")
+    if (voiceMuted) {
+      icon = "󰍭"
+      word = strings.t("statusMuted")
+    } else if (voiceStatus === "speaking") {
+      icon = "󰕾"
+      word = strings.t("statusSpeaking")
+    } else if (voiceStatus === "thinking") {
+      icon = "󱑽"
+      word = strings.t("statusThinking")
+    } else if (voiceStatus === "connecting") {
+      icon = "󱑽"
+      word = strings.t("statusConnecting")
+    }
+    var label = icon + " " + word
+    return screenSharing ? (label + " 󰈈") : label
+  }
+
+  function liveCaption() {
+    if (voiceMuted) return ""
+    if (voiceStatus === "thinking" && lastTool !== "") return strings.t("toolLabel") + ": " + lastTool
+    if (voiceStatus === "speaking" && lastAssistant !== "") return lastAssistant
+    if (lastUser !== "") return strings.t("youLabel") + ": " + lastUser
+    return ""
   }
 
   function buildTooltip() {
@@ -105,12 +135,34 @@ BarWidget {
     onFileChanged: reload()
   }
 
+  // Highlighted pill behind the bar widget while Gemini Voice is active.
+  Rectangle {
+    id: activePill
+    visible: root.voiceRunning
+    anchors.fill: button
+    anchors.topMargin: Style.space(3)
+    anchors.bottomMargin: Style.space(3)
+    radius: height / 2
+    color: Qt.rgba(root.accentTint.r, root.accentTint.g, root.accentTint.b, 0.22)
+    border.width: 1
+    border.color: Qt.rgba(root.accentTint.r, root.accentTint.g, root.accentTint.b, 0.85)
+
+    SequentialAnimation on opacity {
+      running: root.voiceRunning && !root.voiceMuted && Style.duration(1) > 0
+      loops: Animation.Infinite
+      NumberAnimation { from: 1.0; to: 0.65; duration: Style.duration(850); easing.type: Easing.OutCubic }
+      NumberAnimation { from: 0.65; to: 1.0; duration: Style.duration(850); easing.type: Easing.OutCubic }
+    }
+  }
+
   WidgetButton {
     id: button
     anchors.fill: parent
     bar: root.bar
-    text: root.glyphText()
+    text: root.barText()
     active: root.voiceRunning || root.voiceStatus === "error"
+    activeColor: root.voiceRunning ? root.accentTint : (root.bar ? root.bar.urgent : Commons.Color.urgent)
+    horizontalMargin: root.voiceRunning ? 10 : 8.5
     tooltipText: root.buildTooltip()
     onPressed: function(mouseButton) {
       if (mouseButton === Qt.LeftButton) {
@@ -119,6 +171,213 @@ BarWidget {
         root.popupOpen = !root.popupOpen
       } else if (mouseButton === Qt.MiddleButton) {
         Quickshell.execDetached([root.cliBin, "toggle-screen"])
+      }
+    }
+  }
+
+  // Floating bottom-center live HUD pill, mapped only while active.
+  Loader {
+    id: hudLoader
+    active: root.voiceRunning && !!root.hostScreen
+
+    sourceComponent: PanelWindow {
+      id: hudWindow
+      screen: root.hostScreen
+      visible: true
+      color: "transparent"
+
+      WlrLayershell.namespace: "omarchy-gemini-voice-hud"
+      WlrLayershell.layer: WlrLayer.Overlay
+      WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+      exclusionMode: ExclusionMode.Ignore
+
+      anchors {
+        bottom: true
+      }
+      margins {
+        bottom: Style.space(22)
+      }
+
+      implicitWidth: hudCard.implicitWidth + Style.space(12)
+      implicitHeight: hudCard.implicitHeight + Style.space(12)
+
+      property real wavePhase: 0
+
+      Timer {
+        interval: 85
+        repeat: true
+        running: root.voiceRunning && !root.voiceMuted && Style.duration(1) > 0
+        onTriggered: hudWindow.wavePhase += (root.voiceStatus === "speaking" ? 0.55 : 0.28)
+      }
+
+      Rectangle {
+        id: hudCard
+        anchors.centerIn: parent
+        implicitWidth: hudRow.implicitWidth + Style.space(26)
+        implicitHeight: hudRow.implicitHeight + Style.space(16)
+        radius: height / 2
+        color: Qt.rgba(
+          Commons.Color.popups.background.r,
+          Commons.Color.popups.background.g,
+          Commons.Color.popups.background.b,
+          0.94
+        )
+        border.width: Math.max(1, Style.space(2))
+        border.color: root.accentTint
+
+        opacity: 1
+        scale: 1
+        Component.onCompleted: {
+          if (Style.duration(1) > 0) {
+            opacity = 0
+            scale = 0.96
+            enterAnim.start()
+          }
+        }
+
+        ParallelAnimation {
+          id: enterAnim
+          NumberAnimation { target: hudCard; property: "opacity"; to: 1; duration: Style.duration(180); easing.type: Easing.OutCubic }
+          NumberAnimation { target: hudCard; property: "scale"; to: 1; duration: Style.duration(180); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut }
+        }
+
+        Row {
+          id: hudRow
+          anchors.centerIn: parent
+          spacing: Style.space(12)
+
+          // 5-bar live voice waveform
+          Row {
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Style.space(3)
+            height: Style.space(22)
+
+            Repeater {
+              model: 5
+              delegate: Rectangle {
+                required property int index
+                width: Style.space(3)
+                radius: width / 2
+                anchors.verticalCenter: parent.verticalCenter
+                color: root.accentTint
+                opacity: root.voiceMuted ? 0.4 : 1.0
+                height: {
+                  if (root.voiceMuted) return Style.space(4)
+                  var phase = hudWindow.wavePhase + index * 0.85
+                  var wave = (Math.sin(phase) + 1) * 0.5
+                  if (root.voiceStatus === "speaking") {
+                    return Style.space(6) + wave * Style.space(16)
+                  }
+                  if (root.voiceStatus === "thinking" || root.voiceStatus === "connecting") {
+                    return Style.space(5) + wave * Style.space(10)
+                  }
+                  // Listening: gentle breathing wave
+                  return Style.space(5) + wave * Style.space(9)
+                }
+
+                Behavior on height {
+                  NumberAnimation { duration: Style.duration(90); easing.type: Easing.OutCubic }
+                }
+              }
+            }
+          }
+
+          // Status + live subtitle
+          Column {
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: Style.space(2)
+
+            Row {
+              spacing: Style.space(6)
+
+              Text {
+                textFormat: Text.PlainText
+                text: strings.t("title")
+                color: Commons.Color.popups.text
+                font.family: Style.font.family
+                font.pixelSize: Style.font.body
+                font.bold: true
+              }
+
+              Text {
+                textFormat: Text.PlainText
+                text: "· " + root.statusLabel() + (root.screenSharing ? "  󰈈" : "")
+                color: root.accentTint
+                font.family: Style.font.family
+                font.pixelSize: Style.font.body
+                font.bold: true
+              }
+            }
+
+            Text {
+              visible: root.liveCaption() !== ""
+              textFormat: Text.PlainText
+              text: root.liveCaption()
+              color: Commons.Color.popups.text
+              opacity: 0.78
+              font.family: Style.font.family
+              font.pixelSize: Style.font.bodySmall
+              elide: Text.ElideRight
+              width: Math.min(implicitWidth, Style.space(340))
+            }
+          }
+
+          // Quick Mute button
+          Rectangle {
+            anchors.verticalCenter: parent.verticalCenter
+            width: Style.space(28)
+            height: Style.space(28)
+            radius: width / 2
+            color: muteHover.containsMouse
+              ? Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.16)
+              : Qt.rgba(Commons.Color.popups.text.r, Commons.Color.popups.text.g, Commons.Color.popups.text.b, 0.08)
+
+            Text {
+              anchors.centerIn: parent
+              textFormat: Text.PlainText
+              text: root.voiceMuted ? "󰍬" : "󰍭"
+              color: Commons.Color.popups.text
+              font.family: Style.font.family
+              font.pixelSize: Style.font.body
+            }
+
+            MouseArea {
+              id: muteHover
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: Quickshell.execDetached([root.cliBin, "mute"])
+            }
+          }
+
+          // Quick Stop button
+          Rectangle {
+            anchors.verticalCenter: parent.verticalCenter
+            width: Style.space(28)
+            height: Style.space(28)
+            radius: width / 2
+            color: stopHover.containsMouse
+              ? Qt.rgba(Commons.Color.bar.active.r, Commons.Color.bar.active.g, Commons.Color.bar.active.b, 0.35)
+              : Qt.rgba(Commons.Color.bar.active.r, Commons.Color.bar.active.g, Commons.Color.bar.active.b, 0.2)
+
+            Text {
+              anchors.centerIn: parent
+              textFormat: Text.PlainText
+              text: "󰓛"
+              color: Commons.Color.bar.active
+              font.family: Style.font.family
+              font.pixelSize: Style.font.body
+            }
+
+            MouseArea {
+              id: stopHover
+              anchors.fill: parent
+              hoverEnabled: true
+              cursorShape: Qt.PointingHandCursor
+              onClicked: Quickshell.execDetached([root.cliBin, "stop"])
+            }
+          }
+        }
       }
     }
   }
@@ -153,7 +412,7 @@ BarWidget {
         Text {
           textFormat: Text.PlainText
           text: "· " + root.statusLabel()
-          color: root.voiceRunning ? Commons.Color.bar.active : Commons.Color.popups.text
+          color: root.voiceRunning ? root.accentTint : Commons.Color.popups.text
           opacity: root.voiceRunning ? 1.0 : 0.7
           font.family: Style.font.family
           font.pixelSize: Style.font.body
