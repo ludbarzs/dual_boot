@@ -50,7 +50,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "echo_guard": True,
     "idle_timeout_seconds": 30,
     "duck_volume_percent": 18,
-    "daily_token_budget": 250000,
+    "daily_token_budget": 50000,
     "screen_share_on_start": False,
     "screen_fps": 0.5,
     "enable_google_search": True,
@@ -1788,7 +1788,7 @@ async def run_session(args: argparse.Namespace) -> int:
                 err_s = str(exc).lower()
                 if any(k in err_s for k in ("not found", "unsupported", "invalid argument", "1008")):
                     continue
-                raise
+                break
 
         if last_err is not None and not stop_event.is_set():
             err_msg = str(last_err)[:240]
