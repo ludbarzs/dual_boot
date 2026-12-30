@@ -17,6 +17,7 @@
   "idle_timeout_seconds": 30,
   "duck_volume_percent": 18,
   "daily_token_budget": 50000,
+  "groq_daily_token_budget": 250000,
   "screen_share_on_start": false,
   "screen_fps": 0.5,
   "enable_google_search": true,

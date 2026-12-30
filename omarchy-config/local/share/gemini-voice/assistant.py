@@ -60,6 +60,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "idle_timeout_seconds": 30,
     "duck_volume_percent": 18,
     "daily_token_budget": 50000,
+    "groq_daily_token_budget": 250000,
     "screen_share_on_start": False,
     "screen_fps": 0.5,
     "enable_google_search": True,
@@ -120,11 +121,12 @@ def notify(title: str, body: str, timeout_ms: int = 3500) -> None:
 
 
 class UsageTracker:
-    """Tracks daily Gemini Live token & time usage (resets midnight Pacific, UTC-8) with 70%/90% alerts."""
+    """Tracks daily token & time usage (resets midnight Pacific, UTC-8) with 70%/90% alerts."""
 
-    def __init__(self, budget: int) -> None:
+    def __init__(self, budget: int, field: str = "tokens") -> None:
         STATE_DIR.mkdir(parents=True, exist_ok=True)
-        self.budget = max(10000, int(budget or 250000))
+        self.budget = max(10000, int(budget or 50000))
+        self.field = field
         self.session_reported_tokens = 0
         self.data = self._load()
 
@@ -188,13 +190,13 @@ class UsageTracker:
     def add_fallback_tokens(self, delta: int) -> None:
         self._ensure_today()
         if delta > 0:
-            self.data["tokens"] = int(self.data.get("tokens", 0)) + delta
+            self.data[self.field] = int(self.data.get(self.field, 0)) + delta
             self._check_thresholds()
             self._save(self.data)
 
     def _check_thresholds(self) -> None:
         pct = self.pct()
-        tok_k = self.data["tokens"] / 1000.0
+        tok_k = int(self.data.get(self.field, 0)) / 1000.0
         bud_k = self.budget / 1000.0
         if pct >= 90 and not self.data.get("notified_90"):
             self.data["notified_90"] = True
@@ -214,17 +216,17 @@ class UsageTracker:
 
     def pct(self) -> int:
         self._ensure_today()
-        return min(100, int(round((int(self.data.get("tokens", 0)) * 100.0) / self.budget)))
+        return min(100, int(round((int(self.data.get(self.field, 0)) * 100.0) / self.budget)))
 
     def mins_left(self) -> int:
-        rem = max(0, self.budget - int(self.data.get("tokens", 0)))
+        rem = max(0, self.budget - int(self.data.get(self.field, 0)))
         # ~2000 tokens/min for typical bidirectional audio
         return int(round(rem / 2000.0))
 
     def snapshot(self) -> dict[str, Any]:
         self._ensure_today()
         return {
-            "usage_tokens": int(self.data.get("tokens", 0)),
+            "usage_tokens": int(self.data.get(self.field, 0)),
             "usage_budget": self.budget,
             "usage_pct": self.pct(),
             "usage_mins_left": self.mins_left(),
@@ -1611,7 +1613,7 @@ async def run_groq_session(args: argparse.Namespace, cfg: dict[str, Any]) -> int
         os.environ.get("GROQ_API_KEY")
         or cfg.get("groq_api_key", "")
     ).strip()
-    usage = UsageTracker(int(cfg.get("daily_token_budget", 50000)))
+    usage = UsageTracker(int(cfg.get("groq_daily_token_budget", 250000)), field="groq_tokens")
     state = StateTracker(usage)
 
     if not groq_key:
@@ -2000,7 +2002,7 @@ async def run_session(args: argparse.Namespace) -> int:
             if ks and ks not in keys_to_try:
                 keys_to_try.append(ks)
 
-    usage = UsageTracker(int(cfg.get("daily_token_budget", 50000)))
+    usage = UsageTracker(int(cfg.get("groq_daily_token_budget", 250000)), field="groq_tokens")
     state = StateTracker(usage)
 
     if not keys_to_try:
